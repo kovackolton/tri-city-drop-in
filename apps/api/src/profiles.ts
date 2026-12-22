@@ -1,11 +1,22 @@
-import { Body, ConflictException, Controller, Get, Inject, Patch, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Get, Header, Inject, Patch, Req, UseGuards } from '@nestjs/common';
 import { AuthRequest, FirebaseGuard } from './auth';
 import { Database } from './database';
 import { googleAvatarUrl, profileInput } from './profile-fields';
+import { object, text } from './validation';
 @Controller('api/me') @UseGuards(FirebaseGuard)
 export class ProfilesController {
   constructor(@Inject(Database) private readonly db: Database) {}
   @Get() me(@Req() req: AuthRequest) { return this.profile(req.user); }
+  @Get('recurring-games-banner') @Header('Cache-Control', 'private, no-store')
+  recurringGamesBanner(@Req() req: AuthRequest) { return { dismissedVersion: req.user.recurringGamesBannerDismissedVersion }; }
+  @Patch('recurring-games-banner')
+  async updateRecurringGamesBanner(@Req() req: AuthRequest, @Body() value: unknown) {
+    const body = object(value, ['version', 'collapsed']);
+    const version = text(body.version, 'Banner version', 80);
+    if (typeof body.collapsed !== 'boolean') throw new BadRequestException('Choose whether to show or hide the recurring games banner.');
+    const user = await this.db.user.update({ where: { id: req.user.id }, data: { recurringGamesBannerDismissedVersion: body.collapsed ? version : null } });
+    return { dismissedVersion: user.recurringGamesBannerDismissedVersion };
+  }
   @Patch() async update(@Req() req: AuthRequest, @Body() value: unknown) {
     const { accountName, ...data } = profileInput(value);
     return this.db.$transaction(async tx => {

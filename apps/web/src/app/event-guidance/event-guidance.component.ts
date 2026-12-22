@@ -11,7 +11,7 @@ import { Component, Input } from '@angular/core';
     @if (bibsProvided === true) { <p class="font-medium text-accent">Pinnies / bibs provided{{ bibCount ? ': ' + bibCount : '' }}</p> }
     @if (shirtColorCount) { <p class="font-medium text-accent">Bring {{ shirtColorCount }} different shirt {{ shirtColorCount === 1 ? 'color' : 'colors' }}@if (shirtColors?.length) { : {{ shirtColors?.join(', ') }}@if ((shirtColors?.length ?? 0) < shirtColorCount) { (remaining colors not specified) } }</p> }
   </div>`,
-  styles: [`.joined-summary { padding: 1rem; border: 1px solid var(--event-info-border); border-radius: .85rem; background: var(--event-blue-bg); color: var(--event-blue-text); }
+  styles: [`.joined-summary { padding: 1rem; border: 1px solid var(--event-info-border); border-radius: .85rem; background: var(--event-blue-bg); color: var(--event-info-text); }
     .joined-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem; }
     .joined-total { display: flex; align-items: center; gap: .8rem; font-weight: 700; }
     .joined-total > strong { font-size: 2.75rem; line-height: 1; font-variant-numeric: tabular-nums; }

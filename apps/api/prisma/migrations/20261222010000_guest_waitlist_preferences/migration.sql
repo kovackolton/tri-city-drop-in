@@ -1,0 +1,2 @@
+ALTER TABLE "Signup" ADD COLUMN "partyMode" TEXT NOT NULL DEFAULT 'TOGETHER';
+ALTER TABLE "Signup" ADD CONSTRAINT "Signup_partyMode_check" CHECK ("partyMode" IN ('TOGETHER', 'INDIVIDUAL'));

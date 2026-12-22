@@ -81,3 +81,39 @@ button.refresh-icon-button.refresh-icon-button { display: inline-flex; align-ite
 
 .danger-action { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 44px; padding: .75rem 1.15rem; border: 2px solid currentColor; border-radius: .7rem; background: var(--destructive-bg); color: var(--on-destructive); font-size: .875rem; font-weight: 750; }
 .danger-action:hover:not(:disabled) { background: var(--destructive-hover); }
+
+/* Light-mode readability: apply across cards, dialogs, tables and navigation.
+   The halo separates the dark focus ring from colored headers; do not replace
+   it with the white-only sidebar outline above (menus contain light controls). */
+:root:not([data-theme="dark"]) :where(button, a, input, select, textarea, summary):focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 3px var(--focus-halo);
+}
+:root:not([data-theme="dark"]) button:disabled {
+  opacity: 1;
+  background: var(--disabled-bg);
+  color: var(--disabled-text);
+  border: 1px dashed var(--disabled-border);
+  box-shadow: none;
+}
+:root:not([data-theme="dark"]) :where(input, select, textarea):disabled {
+  opacity: 1;
+  background: var(--disabled-bg);
+  color: var(--disabled-text);
+  border-color: var(--disabled-border);
+  cursor: not-allowed;
+}
+:root:not([data-theme="dark"]) :where(input, select, textarea)[aria-invalid="true"] {
+  border: 2px solid var(--danger-text);
+}
+:root:not([data-theme="dark"]) :where(a:not([class]), a.text-accent) {
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+
+/* Let OS high-contrast settings retain native focus and control boundaries. */
+@media (forced-colors: active) {
+  :root :where(button, a, input, select, textarea, summary):focus-visible { outline: 3px solid Highlight; box-shadow: none; }
+  :root button:disabled { color: GrayText; border-color: GrayText; }
+}

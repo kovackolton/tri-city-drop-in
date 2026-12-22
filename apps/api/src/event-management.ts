@@ -36,9 +36,9 @@ export class EventManagementService {
         const hosts = await tx.signup.findMany({ where: { eventId: id, guestNumber: 0, status: { in: ['CONFIRMED', 'WAITLISTED'] } }, select: { userId: true } });
         await tx.signup.updateMany({ where: { eventId: id, status: { in: ['CONFIRMED', 'WAITLISTED'] } }, data: { status: 'CANCELLED', cancellationSource: 'EVENT', teamNumber: null, cancelledAt: now } });
         await tx.paymentObligation.updateMany({ where: { signup: { eventId: id } }, data: { status: 'VOID' } });
-        for (const host of hosts) await tx.notification.create({ data: { userId: host.userId, kind: 'EVENT_CANCELLED', dedupeKey: `cancelled:${id}:${host.userId}`, payload: { eventId: id, title: event.title } } });
+        if (event.status === 'PUBLISHED') for (const host of hosts) await tx.notification.create({ data: { userId: host.userId, kind: 'EVENT_CANCELLED', dedupeKey: `cancelled:${id}:${host.userId}`, payload: { eventId: id, title: event.title } } });
       }
-      const updated = await tx.event.update({ where: { id }, data: { status: target } });
+      const updated = await tx.event.update({ where: { id }, data: { status: target, publishAt: null, publishScheduledById: null } });
       await tx.auditLog.create({ data: { actorId, eventId: id, action: `EVENT_${target}`, details: { previousStatus: event.status } } });
       return updated;
     }, { maxWait: 10000, timeout: 15000 });

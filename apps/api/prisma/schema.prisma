@@ -57,6 +57,7 @@ model User {
   email       String   @unique
   displayName String
   nickname    String?
+  recurringGamesBannerDismissedVersion String?
   emailNotificationsEnabled Boolean @default(true)
   emailDigestEnabled Boolean @default(true)
   emailUrgentEnabled Boolean @default(true)
@@ -101,6 +102,8 @@ model Location {
 }
 
 model Event {
+  publishAt DateTime? @db.Timestamptz(3)
+  publishScheduledById String? @db.Uuid
   isPrivate Boolean @default(false)
   privateInviteToken String? @unique
   id          String @id @default(uuid()) @db.Uuid
@@ -144,6 +147,7 @@ model Event {
   invitations EventInvitation[]
   auditLogs   AuditLog[]
   @@index([status, startsAt])
+  @@index([status, publishAt])
   @@index([organizerId, startsAt])
   @@index([coOrganizerIds], type: Gin)
 }
@@ -159,6 +163,7 @@ model Signup {
   guestName   String?
   teamNumber Int?
   bookingId   String @db.Uuid
+  partyMode   String @default("TOGETHER")
   quotedPriceCents Int @default(0)
   lateCancellation Boolean @default(false)
   subResponsibilityAcknowledgedAt DateTime? @db.Timestamptz(3)

@@ -73,7 +73,7 @@ export class EventInvitationsService {
     await tx.eventInvitation.updateMany({ where: { eventId, userId, status: 'PENDING' }, data: { status: 'ACCEPTED', bookingId: seats[0].bookingId } });
     await tx.notification.updateMany({ where: { userId, kind: 'EVENT_INVITATION', payload: { path: ['eventId'], equals: eventId }, readAt: null }, data: { readAt: new Date() } });
     await tx.auditLog.create({ data: { actorId, eventId, action: 'ORGANIZER_BOOKED_PLAYER', details: { userId, bookingId: seats[0].bookingId, priceCents: price, status: seats[0].status, playerConfirmation: false } } });
-    await tx.notification.create({ data: { userId, kind: 'ORGANIZER_BOOKED_PLAYER', dedupeKey: `added:${seats[0].bookingId}`, payload: { eventId, title: event.title, draft: event.status === 'DRAFT' } } });
+    if (event.status === 'PUBLISHED') await tx.notification.create({ data: { userId, kind: 'ORGANIZER_BOOKED_PLAYER', dedupeKey: `added:${seats[0].bookingId}`, payload: { eventId, title: event.title, draft: false } } });
     return { mode, status: seats[0].status, bookingId: seats[0].bookingId, draft: event.status === 'DRAFT', alreadyAdded: false };
   }
   private async bulkCandidates(tx: Prisma.TransactionClient, event: Event, actorId: string, minimum: number) {

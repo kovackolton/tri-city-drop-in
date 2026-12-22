@@ -7,7 +7,7 @@ import { firstValueFrom } from 'rxjs';
 import { DialogComponent } from '../dialog/dialog.component';
 import { RegistrationsStore, Seat } from '../../registrations.store';
 import { message } from '../../auth.service';
-interface CancellationInfo { late: boolean; alreadyCancelledForSub: boolean; seatCount: number; amountCents: number; cutoffHours: number; }
+interface CancellationInfo { waitingCancelled?: number; late: boolean; alreadyCancelledForSub: boolean; seatCount: number; amountCents: number; cutoffHours: number; }
 @Component({ selector: 'app-cancel-booking', imports: [ActionErrorDirective, DialogComponent, FormsModule, CurrencyPipe], template: `
 <button type="button" class="danger-action" [disabled]="store.busy() || store.loading()" (click)="open()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/></svg>Cancel booking</button>
 <app-dialog [open]="opened()" title="Confirm cancellation" [busy]="store.busy() || loading()" (closed)="opened.set(false)">
@@ -17,7 +17,7 @@ interface CancellationInfo { late: boolean; alreadyCancelledForSub: boolean; sea
       <p class="font-bold">You are inside the {{ details.cutoffHours }}-hour cancellation cutoff.</p>
       <p class="text-sm mt-3">Organizers need reasonable time to find replacements and notify waitlisted players. Short notice may not give them time to confirm and attend.</p>
       <p class="notice mt-3">All {{ details.seatCount }} seats stay reserved under your account. You are responsible for finding a sub for each seat and coordinating payment. No one is automatically promoted from the waitlist.</p>
-      <p class="font-semibold mt-3">{{ details.amountCents === 0 ? 'No payment is due for these free seats.' : 'Payment responsibility retained: ' + (details.amountCents / 100 | currency:'USD':'USD ') }}</p>
+      @if (details.waitingCancelled) { <p class="text-sm mt-3">{{ details.waitingCancelled }} waitlisted guest seat(s) will be cancelled with nothing due.</p> }<p class="font-semibold mt-3">{{ details.amountCents === 0 ? 'No payment is due for these free seats.' : 'Payment responsibility retained: ' + (details.amountCents / 100 | currency:'USD':'USD ') }}</p>
       <label class="flex items-start gap-3 mt-4 text-sm"><input class="!w-auto !mt-1" type="checkbox" [(ngModel)]="acknowledged"><span>I acknowledge that I remain responsible for paying for every reserved seat, even if a sub says they will pay. If the organizer marks a seat unpaid, the normal payment strike applies to my account after the 24-hour grace period. The sub cannot receive a strike. I will arrange the replacement and communicate with the organizer.</span></label>
       <p class="text-xs text-muted mt-3">After confirming, return to My games to enter sub names before kickoff and view any waitlisted contacts who opted in. Organizers/admins can correct sub details afterward.</p>
     } @else { <p>Cancel all {{ details.seatCount }} seats? Your places will be released and eligible waitlisted parties will be promoted in order. No sub or late-payment responsibility is created.</p> }

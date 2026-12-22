@@ -7,6 +7,61 @@ import { DOCUMENT } from '@angular/common';
 import { Injector, runInInjectionContext } from '@angular/core';
 import { ThemeService } from '../src/theme.service';
 
+// Check the actual editable palette, so future theme changes cannot silently
+// reintroduce faint text or indistinguishable form controls.
+const paletteSource = readFileSync(new URL('../src/theme.css', import.meta.url), 'utf8');
+function lightColor(name: string): string {
+  const block = paletteSource.split(':root[data-theme="dark"]')[0];
+  const value = new RegExp(`--${name}:\\s*([^;]+);`).exec(block)?.[1].trim();
+  assert.ok(value, `Missing theme variable ${name}`);
+  const alias = /^var\(--([\w-]+)\)$/.exec(value);
+  return alias ? lightColor(alias[1]) : value;
+}
+function luminance(hex: string) {
+  assert.match(hex, /^#[\da-f]{6}$/i);
+  const channels = [1, 3, 5].map(start => parseInt(hex.slice(start, start + 2), 16) / 255)
+    .map(value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4);
+  return channels[0] * .2126 + channels[1] * .7152 + channels[2] * .0722;
+}
+function contrast(foreground: string, background: string) {
+  const values = [luminance(lightColor(foreground)), luminance(lightColor(background))].sort((a, b) => b - a);
+  return (values[0] + .05) / (values[1] + .05);
+}
+
+test('light-mode text and status labels meet 4.5:1 contrast on their rendered surfaces', () => {
+  const pairs = ['page', 'surface', 'surface-muted', 'event-blue-bg'].flatMap(background =>
+    ['text', 'muted', 'subtle', 'accent', 'danger-text'].map(text => [text, background]));
+  pairs.push(
+    ['secondary-text', 'secondary-bg'], ['secondary-text', 'secondary-hover'],
+    ['on-primary', 'primary'], ['on-primary', 'primary-hover'],
+    ['on-sidebar', 'sidebar'], ['on-sidebar', 'nav-active'],
+    ['on-banner', 'card-banner'], ['on-banner', 'card-date-banner'],
+    ['banner-muted', 'card-banner'], ['event-blue-text', 'event-blue-header'],
+    ['success-text', 'success-bg'], ['warning-text', 'warning-bg'],
+    ['event-danger-text', 'event-danger-bg'], ['event-info-text', 'event-info-bg'],
+    ['event-info-text', 'event-blue-bg'],
+    ['neutral-text', 'neutral-bg'], ['badge-text', 'badge-bg'],
+    ['booking-confirmed-text', 'booking-confirmed-bg'], ['game-date-text', 'game-date-bg'],
+    ['on-destructive', 'destructive-bg'], ['on-destructive', 'destructive-hover'],
+    ['google-text', 'google-bg'], ['google-text', 'google-hover'],
+    ['disabled-text', 'disabled-bg']
+  );
+  for (const [text, background] of pairs) {
+    const ratio = contrast(text, background);
+    assert.ok(ratio >= 4.5, `${text} on ${background}: ${ratio.toFixed(2)}:1 (requires 4.5:1)`);
+  }
+});
+
+test('light-mode input boundaries and focus rings meet 3:1 non-text contrast', () => {
+  for (const surface of ['surface', 'surface-muted', 'page']) {
+    for (const indicator of ['input-border', 'secondary-border', 'focus']) {
+      const ratio = contrast(indicator, surface);
+      assert.ok(ratio >= 3, `${indicator} on ${surface}: ${ratio.toFixed(2)}:1`);
+    }
+  }
+  assert.ok(contrast('focus', 'focus-halo') >= 3);
+});
+
 function environment(saved: string | null, systemDark = false, blocked = false) {
   const mediaListeners = new Set<() => void>();
   const storageListeners = new Set<(event: Partial<StorageEvent>) => void>();

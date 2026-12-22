@@ -1,3 +1,4 @@
+import { skillRatings, skillRatingLabel } from '../../skill-ratings';
 import { ActionErrorDirective, FormFeedbackDirective } from '../form-feedback/form-feedback.directive';
 import { IconComponent } from '../icon/icon.component';
 import { Component, Input, OnChanges, inject, signal } from '@angular/core';
@@ -14,6 +15,8 @@ interface AdminUser { id: string; createdAt: string; displayName: string; accoun
 interface UserPage { items: AdminUser[]; nextCursor: string | null; pendingCount: number; totalCount: number; page?: number; pageSize?: number; totalPages?: number; }
 @Component({ selector: 'app-admin-users', imports: [ActionErrorDirective, FormFeedbackDirective, IconComponent, FormsModule, AvatarComponent, DatePipe, DialogComponent], templateUrl: './admin-users.component.html', styleUrl: './admin-users.component.scss' })
 export class AdminUsersComponent implements OnChanges {
+  readonly ratingLabel = skillRatingLabel;
+  readonly skillRatings = skillRatings;
   @Input() requestsOnly = false;
   readonly strikeUser = signal<AdminUser | null>(null);
   readonly strikeReport = signal<StrikeReport | null>(null);

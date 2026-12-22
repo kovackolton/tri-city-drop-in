@@ -113,7 +113,7 @@ jobs:
             --port=8080 --cpu=1 --memory=512Mi --concurrency=20 \
             --min-instances=0 --max-instances=3 --timeout=60 \
             --ingress=all --quiet
-      - name: Update configured notification email worker
+      - name: Update configured publication and email worker
         if: vars.EMAIL_WORKER_ENABLED == 'true'
         run: |
           gcloud run jobs update tricity-email-notifications --region="$REGION" \

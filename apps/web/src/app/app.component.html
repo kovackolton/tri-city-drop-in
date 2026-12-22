@@ -135,6 +135,7 @@
             @else if (store.error()) { <div role="alert" class="notice error"><p>{{ store.error() }}</p><button class="underline mt-3" (click)="store.load()">Try again</button></div> }
             @else {
               <p role="status" class="text-sm text-muted mb-4">{{ listedGames().length }} {{ store.selectedId() ? 'other matching' : 'matching' }} {{ store.events().length === 1 ? 'game' : 'games' }} (up to 100 shown).</p>
+              @if (auth.profile()) { <app-recurring-games-banner /> }
               <div class="grid lg:grid-cols-2 gap-5">
               @for (game of listedGames(); track game.id) {
                 <app-event-card [game]="game" (changed)="refreshAfterJoin()" (signIn)="navigate('signin')" />

@@ -85,12 +85,12 @@ export class NotificationEmailWorker {
     const notification = await this.db.notification.findUnique({ where: { id: notificationId }, include: { user: true } });
     if (!notification || !notification.user.emailNotificationsEnabled || notification.readAt || notification.createdAt < this.config.startAt || !['PENDING', 'SENT'].includes(notification.status)) return null;
     if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(notification.user.email)) return null;
-    const payload = (notification.payload && typeof notification.payload === 'object' ? notification.payload : {}) as { eventId?: string; bookingId?: string };
+    const payload = (notification.payload && typeof notification.payload === 'object' ? notification.payload : {}) as { eventId?: string; bookingId?: string; signupIds?: string[] };
     const event = typeof payload.eventId === 'string' && /^[0-9a-f-]{36}$/i.test(payload.eventId) ? await this.db.event.findUnique({ where: { id: payload.eventId }, include: { location: true } }) : null;
     const now = this.now(); const active = event && !event.deletedAt && ['PUBLISHED', 'COMPLETED'].includes(event.status);
     if (notification.kind === 'EVENT_REMINDER' || notification.kind === 'WAITLIST_PROMOTED') {
       if (!active || event.status !== 'PUBLISHED' || event.startsAt <= now) return null;
-      if (!await this.db.signup.findFirst({ where: { userId: notification.userId, eventId: event.id, ...(payload.bookingId ? { bookingId: payload.bookingId } : {}), guestNumber: 0, status: 'CONFIRMED', subResponsibilityAcknowledgedAt: null } })) return null;
+      if (!await this.db.signup.findFirst({ where: { userId: notification.userId, eventId: event.id, ...(payload.bookingId ? { bookingId: payload.bookingId } : {}), ...(notification.kind === 'WAITLIST_PROMOTED' && Array.isArray(payload.signupIds) ? { id: { in: payload.signupIds } } : { guestNumber: 0 }), status: 'CONFIRMED', subResponsibilityAcknowledgedAt: null } })) return null;
     }
     if (notification.kind === 'PAYMENT_REVIEW_REMINDER') {
       if (!active || event.endsAt.getTime() + 86400000 > now.getTime() || !await this.db.signup.findFirst({ where: { userId: notification.userId, eventId: event.id, ...(payload.bookingId ? { bookingId: payload.bookingId } : {}), status: 'CONFIRMED', payment: { amountCents: { gt: 0 }, status: { not: 'VOID' }, playerPaid: null } } })) return null;

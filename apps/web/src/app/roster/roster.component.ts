@@ -1,3 +1,4 @@
+import { skillRatingLabel } from '../../skill-ratings';
 import { ActionErrorDirective } from '../form-feedback/form-feedback.directive';
 import { SubstituteSeatComponent } from '../substitute-seat/substitute-seat.component';
 import { PlayerPickerComponent } from '../player-picker/player-picker.component';
@@ -20,6 +21,7 @@ import { DatePipe } from '@angular/common';
   styleUrl: './roster.component.scss'
 })
 export class RosterComponent implements OnChanges {
+  readonly ratingLabel = skillRatingLabel;
   readonly emailLink = contactEmailLink;
   readonly phoneLink = contactPhoneLink;
   @Input({ required: true }) eventId!: string;

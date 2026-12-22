@@ -4,15 +4,21 @@ import { Database } from './database';
 import { NotificationsService } from './notifications';
 import { emailConfig, NotificationEmailWorker, ResendEmailSender } from './email-delivery';
 import { emailDiagnostic } from './email-diagnostics';
+import { EventPublicationService } from './event-publication';
 async function main() {
   let stage = 'configuration';
   let db: Database | undefined;
   try {
-    let config = emailConfig();
-    if (!config) { console.log('Notification email worker disabled. Set EMAIL_ENABLED=true to enable it.'); return; }
     stage = 'database-connect';
     db = new Database();
     await db.$connect();
+    stage = 'event-publication';
+    const publication = await new EventPublicationService(db).publishDue();
+    console.log(JSON.stringify({ publication }));
+    if (publication.failed) process.exitCode = 1;
+    stage = 'configuration';
+    let config = emailConfig();
+    if (!config) { console.log('Email delivery disabled. Scheduled event publication still runs.'); return; }
     stage = 'email-settings';
     config = await new AppSettingsService(db).effective(config);
     const worker = new NotificationEmailWorker(db, new NotificationsService(db), config, config.mode === 'resend' ? new ResendEmailSender(config) : undefined);
