@@ -159,6 +159,7 @@ model Signup {
   guestName   String?
   teamNumber Int?
   bookingId   String @db.Uuid
+  partyMode   String @default("TOGETHER")
   quotedPriceCents Int @default(0)
   lateCancellation Boolean @default(false)
   subResponsibilityAcknowledgedAt DateTime? @db.Timestamptz(3)

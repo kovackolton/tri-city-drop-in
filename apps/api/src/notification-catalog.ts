@@ -3,7 +3,7 @@ export const notificationTiers = ['URGENT', 'IMPORTANT', 'ROUTINE', 'IN_APP', 'T
 export type NotificationTier = typeof notificationTiers[number];
 export type NotificationRules = Record<string, NotificationTier>;
 const metadata: Record<string, [string, string, string, NotificationTier]> = {
-  WAITLIST_PROMOTED: ['Waitlist promotion', 'Players', 'When a whole booking party moves from the waitlist into confirmed seats.', 'URGENT'],
+  WAITLIST_PROMOTED: ['Waitlist promotion', 'Players', 'When one or more seats move from the waitlist into confirmed places. Individually joining guests can be promoted after their account holder.', 'URGENT'],
   EVENT_CANCELLED: ['Event cancellation', 'Players', 'When an organizer cancels an event or an administrator deletes a future event with active bookings.', 'URGENT'],
   EVENT_CHANGED: ['Event details changed', 'Players', 'When an organizer or administrator changes an event with active bookings. Time-sensitive checks old/new kickoff times and whether time/location changed.', 'TIME_SENSITIVE'],
   EVENT_REMINDER: ['Upcoming game reminder', 'Players', 'On notification refresh or worker run for confirmed bookings today or tomorrow in the venue timezone. Wording is rebuilt at send time; expired reminders are skipped.', 'IMPORTANT'],

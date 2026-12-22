@@ -5,6 +5,7 @@ import { NgForm } from '@angular/forms';
 import { ActionErrorDirective, FormFeedbackDirective } from '../src/app/form-feedback/form-feedback.directive';
 import { AppSettingsComponent } from '../src/app/app-settings/app-settings.component';
 import { CancelBookingComponent } from '../src/app/cancel-booking/cancel-booking.component';
+import { GuestManagementComponent } from '../src/app/guest-management/guest-management.component';
 import { SubstituteSeatComponent } from '../src/app/substitute-seat/substitute-seat.component';
 import { WaitlistContactsComponent } from '../src/app/substitute-seat/waitlist-contacts.component';
 import { CalendarGameDatesDirective } from '../src/app/calendar-picker/calendar-game-dates.directive';
@@ -368,6 +369,40 @@ test('the map component never bypasses Angular security for an unapproved URL an
 });
 
 
+test('guest manager requires surrender consent, protects the host and reuses request IDs on retries', async () => {
+  const calls: any[] = [];
+  const host = { id: 'host', eventId: 'game', bookingId: 'booking', guestNumber: 0, status: 'CONFIRMED', quotedPriceCents: 1000, event: { status: 'PUBLISHED', startsAt: new Date(Date.now() + 86400000).toISOString(), cancellationCutoffHours: 2, maxGuestsPerUser: 2, capacity: 4, priceCents: 1200 } } as Seat;
+  let success = false;
+  const store = { seats: () => [host], busy: () => false, addGuests: async (...args: unknown[]) => { calls.push(args); return success; }, cancelGuest: async (...args: unknown[]) => { calls.push(args); return true; } };
+  const injector = Injector.create({ providers: [{ provide: WaiverStore, useValue: { accepted: () => true } }, { provide: StrikesStore, useValue: { blocked: () => false } }, { provide: RegistrationsStore, useValue: store }] });
+  const component = runInInjectionContext(injector, () => new GuestManagementComponent()); component.host = host;
+  component.open(); component.names = [' Guest ']; component.mode = 'TOGETHER'; component.payment = true;
+  await component.save(); assert.equal(calls.length, 0);
+  component.giveUp = true; await component.save(); await component.save();
+  assert.equal(calls.length, 2); assert.equal(calls[0][2].requestId, calls[1][2].requestId);
+  assert.equal(calls[0][2].expectedPriceCents, 1200); assert.deepEqual(calls[0][2].guests, ['Guest']);
+  component.names = ['Different guest']; await component.save(); assert.notEqual(calls[2][2].requestId, calls[0][2].requestId);
+  component.mode = 'INDIVIDUAL'; component.giveUp = false; success = true; await component.save();
+  assert.equal(calls[3][2].giveUpSeatAcknowledged, false); assert.equal(component.opened(), false);
+  const guest = { ...host, id: 'guest', guestNumber: 1, event: { ...host.event, cancellationCutoffHours: 48 } } as Seat;
+  component.host = { ...host, event: guest.event }; component.removing.set(guest);
+  await component.removeGuest(); assert.equal(calls.length, 4);
+  component.removalAcknowledged = true; await component.removeGuest(); assert.deepEqual(calls[4], ['guest', true]);
+  component.open(); component.names = ['Guest']; component.mode = 'INDIVIDUAL'; component.payment = true;
+  component.host = { ...host, event: { ...host.event, priceCents: 1500 } };
+  await component.save(); assert.equal(calls.length, 5); assert.equal(component.payment, false); assert.match(component.error(), /price changed/);
+});
+
+test('guest signup requires a party choice and invalidates cost consent if that choice changes', async () => {
+  let joined = false;
+  const injector = Injector.create({ providers: [{ provide: WaiverStore, useValue: { accepted: () => true } }, { provide: StrikesStore, useValue: { blocked: () => false } }, { provide: RegistrationsStore, useValue: { join: async () => { joined = true; return true; } } }] });
+  const component = runInInjectionContext(injector, () => new SignupComponent());
+  component.game = { id: 'game', priceCents: 1000 } as Game; component.guests = ['Guest']; component.guestPaymentAcknowledged = true;
+  await component.join(); assert.match(component.acknowledgmentError(), /Choose stay together/); assert.equal(component.costConfirmation(), null);
+  component.partyMode = 'INDIVIDUAL'; await component.join(); assert.ok(component.costConfirmation());
+  component.partyMode = 'TOGETHER'; await component.confirmCost(); assert.equal(joined, false); assert.equal(component.costConfirmation(), null);
+});
+
 test('guest signup cannot submit without acknowledgment and resets it when another guest is added', async () => {
   const calls: unknown[][] = [];
   const store = { join: async (...args: unknown[]) => { calls.push(args); return true; } };
@@ -378,9 +413,9 @@ test('guest signup cannot submit without acknowledgment and resets it when anoth
   assert.equal(calls.length, 0); assert.match(component.acknowledgmentError(), /Accept guest payment/);
   component.guestPaymentAcknowledged = true; component.add();
   assert.equal(component.guestPaymentAcknowledged, false);
-  component.remove(1); component.guestPaymentAcknowledged = true; await component.join();
+  component.remove(1); component.guestPaymentAcknowledged = true; component.partyMode = 'TOGETHER'; await component.join();
   assert.equal(calls.length, 0); await component.confirmCost();
-  assert.deepEqual(calls[0], ['game', ['Guest'], 1000, true, true]);
+  assert.deepEqual(calls[0], ['game', ['Guest'], 1000, true, true, undefined, 'TOGETHER']);
   assert.deepEqual(component.guests, []); assert.equal(component.guestPaymentAcknowledged, false);
 });
 

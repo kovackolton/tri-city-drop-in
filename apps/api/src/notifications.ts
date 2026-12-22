@@ -24,7 +24,7 @@ export const notificationDescriptions: Record<string, string> = {
   ORGANIZER_REQUEST_GRANTED: 'An administrator granted organizer access. Refresh your profile to open the organizer workspace.',
   ORGANIZER_REQUEST_CLEARED: 'An administrator cleared your organizer request. You can submit a new request from My profile.',
   STRIKE_ISSUED: 'An organizer recorded a reviewed strike on your account. View My games for the affected player or guest seat.',
-  WAITLIST_PROMOTED: 'Your whole party now has confirmed places.',
+  WAITLIST_PROMOTED: 'Seats in your booking have moved off the waitlist. Check My games to see which players are confirmed and which are still waiting.',
   BOOKING_REMOVED: 'The organizer removed your booking.',
   EVENT_CHANGED: 'Event details changed. Review the latest details in My games.',
   EVENT_RETURNED_TO_DRAFT: 'The organizer returned this event to draft while reviewing it. Your booking is retained as provisional. New joins are paused until the event is published again. Check My games for updates.',

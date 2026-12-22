@@ -71,6 +71,110 @@ test('signup transactions against isolated PostgreSQL schema', { timeout: 120000
     const event = (capacity: number, priceCents = 1000) => db.event.create({ data: { title: 'Test game', organizerId: users[0].id, locationId: location.id, capacity, priceCents, maxGuestsPerUser: Math.min(3, capacity - 1), status: 'PUBLISHED', startsAt: new Date(Date.now() + 86400000), endsAt: new Date(Date.now() + 90000000) } });
     const join = (user: number, eventId: string, guests: string[] = [], expectedPriceCents = 1000) => service.join(users[user].id, eventId, { guests, costAcknowledged: true, expectedPriceCents, guestPaymentAcknowledged: guests.length > 0 });
 
+    await t.test('individual party takes one open seat then promotes its guest without bypassing FIFO', async () => {
+      const e = await event(2);
+      const other = await join(1, e.id);
+      const party = await service.join(users[2].id, e.id, { guests: ['Guest'], expectedPriceCents: 1000, costAcknowledged: true, guestPaymentAcknowledged: true, partyMode: 'INDIVIDUAL' });
+      assert.deepEqual(party.map(seat => seat.status), ['CONFIRMED', 'WAITLISTED']);
+      assert.equal(await db.paymentObligation.count({ where: { signupId: party[1].id } }), 0);
+      const behind = await join(3, e.id);
+      await service.cancel(users[1].id, e.id, other[0].bookingId);
+      assert.equal((await db.signup.findUniqueOrThrow({ where: { id: party[1].id } })).status, 'CONFIRMED');
+      assert.equal((await db.signup.findUniqueOrThrow({ where: { id: behind[0].id } })).status, 'WAITLISTED');
+      assert.equal(await db.paymentObligation.count({ where: { signupId: party[1].id } }), 1);
+      const promoted = await db.notification.findFirstOrThrow({ where: { userId: users[2].id, kind: 'WAITLIST_PROMOTED', payload: { path: ['bookingId'], equals: party[0].bookingId } } });
+      assert.deepEqual((promoted.payload as { signupIds: string[] }).signupIds, [party[1].id]);
+    });
+    await t.test('individual account holder promotes first when the event initially has no space', async () => {
+      const e = await event(2); const a = await join(1, e.id); const b = await join(2, e.id);
+      const party = await service.join(users[3].id, e.id, { guests: ['Guest'], expectedPriceCents: 1000, costAcknowledged: true, guestPaymentAcknowledged: true, partyMode: 'INDIVIDUAL' });
+      await service.cancel(users[1].id, e.id, a[0].bookingId);
+      assert.equal((await db.signup.findUniqueOrThrow({ where: { id: party[0].id } })).status, 'CONFIRMED');
+      assert.equal((await db.signup.findUniqueOrThrow({ where: { id: party[1].id } })).status, 'WAITLISTED');
+      await service.cancel(users[2].id, e.id, b[0].bookingId);
+      assert.equal((await db.signup.findUniqueOrThrow({ where: { id: party[1].id } })).status, 'CONFIRMED');
+    });
+    await t.test('later guest keeps the host confirmed, joins behind existing waiters and retries idempotently', async () => {
+      const e = await event(2); const host = await join(1, e.id); const other = await join(2, e.id); const waiting = await join(3, e.id);
+      const body = { guests: ['Later guest'], expectedPriceCents: 1000, costAcknowledged: true, guestPaymentAcknowledged: true, partyMode: 'INDIVIDUAL', giveUpSeatAcknowledged: false, requestId: randomUUID() };
+      const added = await service.addGuests(users[1].id, e.id, host[0].bookingId, body);
+      await service.addGuests(users[1].id, e.id, host[0].bookingId, body);
+      assert.deepEqual(added.map(seat => seat.status), ['CONFIRMED', 'WAITLISTED']);
+      assert.equal(await db.signup.count({ where: { bookingId: host[0].bookingId } }), 2);
+      await service.cancel(users[2].id, e.id, other[0].bookingId);
+      assert.equal((await db.signup.findUniqueOrThrow({ where: { id: waiting[0].id } })).status, 'CONFIRMED');
+      assert.equal((await db.signup.findUniqueOrThrow({ where: { id: added[1].id } })).status, 'WAITLISTED');
+      await service.cancel(users[3].id, e.id, waiting[0].bookingId);
+      assert.equal((await db.signup.findUniqueOrThrow({ where: { id: added[1].id } })).status, 'CONFIRMED');
+    });
+    await t.test('stay together requires explicit surrender and requeues behind older waiters', async () => {
+      const e = await event(3); const host = await join(1, e.id); const other = await join(2, e.id, ['Other guest']); const waiting = await join(3, e.id);
+      const body = { guests: ['New guest'], expectedPriceCents: 1000, costAcknowledged: true, guestPaymentAcknowledged: true, partyMode: 'TOGETHER', giveUpSeatAcknowledged: false, requestId: randomUUID() };
+      await assert.rejects(service.addGuests(users[1].id, e.id, host[0].bookingId, body), /Stay together/);
+      assert.equal(await db.signup.count({ where: { bookingId: host[0].bookingId } }), 1);
+      const added = await service.addGuests(users[1].id, e.id, host[0].bookingId, { ...body, giveUpSeatAcknowledged: true });
+      assert.ok(added.every(seat => seat.status === 'WAITLISTED'));
+      assert.equal((await db.signup.findUniqueOrThrow({ where: { id: waiting[0].id } })).status, 'CONFIRMED');
+      assert.equal((await db.paymentObligation.findUniqueOrThrow({ where: { signupId: host[0].id } })).status, 'VOID');
+      await service.cancel(users[2].id, e.id, other[0].bookingId);
+      assert.equal(await db.signup.count({ where: { bookingId: host[0].bookingId, status: 'CONFIRMED' } }), 2);
+      assert.equal(await db.paymentObligation.count({ where: { signup: { bookingId: host[0].bookingId }, status: 'UNPAID' } }), 2);
+    });
+    await t.test('guest-only cancellation keeps host and whole-booking cancellation drops waiting guests', async () => {
+      const e = await event(3); const host = await join(1, e.id, ['Guest']);
+      await service.cancelGuest(users[1].id, host[1].id, {});
+      assert.equal((await db.signup.findUniqueOrThrow({ where: { id: host[0].id } })).status, 'CONFIRMED');
+      assert.equal((await db.signup.findUniqueOrThrow({ where: { id: host[1].id } })).status, 'CANCELLED');
+      await assert.rejects(service.cancelGuest(users[2].id, host[1].id, {}), /not found/);
+      const other = await join(2, e.id, ['Other guest']);
+      const added = await service.addGuests(users[1].id, e.id, host[0].bookingId, { guests: ['Waiting guest'], expectedPriceCents: 1000, costAcknowledged: true, guestPaymentAcknowledged: true, partyMode: 'INDIVIDUAL', giveUpSeatAcknowledged: false, requestId: randomUUID() });
+      await service.cancel(users[1].id, e.id, host[0].bookingId);
+      assert.ok((await db.signup.findMany({ where: { bookingId: host[0].bookingId } })).every(seat => seat.status === 'CANCELLED'));
+      assert.equal(added.length, 3); assert.equal(other.length, 2);
+    });
+    await t.test('late guest cancellation retains responsibility; late host cancellation drops only waitlisted seats', async () => {
+      const e = await event(2); const host = await join(1, e.id); await join(2, e.id);
+      const added = await service.addGuests(users[1].id, e.id, host[0].bookingId, { guests: ['Waiting guest'], expectedPriceCents: 1000, costAcknowledged: true, guestPaymentAcknowledged: true, partyMode: 'INDIVIDUAL', giveUpSeatAcknowledged: false, requestId: randomUUID() });
+      await db.event.update({ where: { id: e.id }, data: { cancellationCutoffHours: 48 } });
+      await assert.rejects(service.addGuests(users[2].id, e.id, (await db.signup.findFirstOrThrow({ where: { eventId: e.id, userId: users[2].id } })).bookingId, { guests: ['Too late'], expectedPriceCents: 1000, costAcknowledged: true, guestPaymentAcknowledged: true, partyMode: 'TOGETHER', giveUpSeatAcknowledged: true, requestId: randomUUID() }), /cutoff/);
+      await service.cancel(users[1].id, e.id, host[0].bookingId, undefined, false, { lateCancellationAcknowledged: true });
+      assert.equal((await db.signup.findUniqueOrThrow({ where: { id: host[0].id } })).status, 'CONFIRMED');
+      assert.ok((await db.signup.findUniqueOrThrow({ where: { id: host[0].id } })).subResponsibilityAcknowledgedAt);
+      assert.equal((await db.signup.findUniqueOrThrow({ where: { id: added[1].id } })).status, 'CANCELLED');
+      const otherEvent = await event(2); const party = await join(4, otherEvent.id, ['Late guest']);
+      await db.event.update({ where: { id: otherEvent.id }, data: { cancellationCutoffHours: 48 } });
+      await assert.rejects(service.cancelGuest(users[4].id, party[1].id, {}), /acknowledge/);
+      await service.cancelGuest(users[4].id, party[1].id, { lateCancellationAcknowledged: true });
+      const reserved = await db.signup.findUniqueOrThrow({ where: { id: party[1].id }, include: { payment: true } });
+      assert.equal(reserved.status, 'CONFIRMED'); assert.ok(reserved.subResponsibilityAcknowledgedAt); assert.equal(reserved.payment?.status, 'UNPAID');
+      await service.cancel(users[4].id, otherEvent.id, party[0].bookingId, undefined, false, { lateCancellationAcknowledged: true });
+      assert.ok((await db.signup.findUniqueOrThrow({ where: { id: party[0].id } })).subResponsibilityAcknowledgedAt);
+    });
+    await t.test('a together-party at the head is not bypassed by individually joining guests', async () => {
+      const e = await event(3); const occupied = await join(1, e.id, ['Occupied guest']);
+      const head = await join(2, e.id, ['Head guest']);
+      const individual = await service.join(users[3].id, e.id, { guests: ['Individual guest'], expectedPriceCents: 1000, costAcknowledged: true, guestPaymentAcknowledged: true, partyMode: 'INDIVIDUAL' });
+      assert.ok(individual.every(seat => seat.status === 'WAITLISTED'));
+      await service.cancelGuest(users[1].id, occupied[1].id, {});
+      assert.equal(await db.signup.count({ where: { bookingId: head[0].bookingId, status: 'CONFIRMED' } }), 2);
+      assert.equal(await db.signup.count({ where: { bookingId: individual[0].bookingId, status: 'CONFIRMED' } }), 0);
+    });
+    await t.test('concurrent later guests cannot oversell and guest requests cannot bypass eligibility or price consent', async () => {
+      const e = await event(3); await db.event.update({ where: { id: e.id }, data: { maxGuestsPerUser: 1 } }); const a = await join(1, e.id); const b = await join(2, e.id);
+      const body = () => ({ guests: ['New guest'], expectedPriceCents: 1000, costAcknowledged: true, guestPaymentAcknowledged: true, partyMode: 'INDIVIDUAL', giveUpSeatAcknowledged: false, requestId: randomUUID() });
+      await assert.rejects(service.addGuests(users[3].id, e.id, a[0].bookingId, body()), /active booking/);
+      await assert.rejects(service.addGuests(users[1].id, e.id, a[0].bookingId, { ...body(), costAcknowledged: false }), /cost/);
+      await assert.rejects(service.addGuests(users[1].id, e.id, a[0].bookingId, { ...body(), expectedPriceCents: 1 }), /price changed/);
+      await Promise.all([service.addGuests(users[1].id, e.id, a[0].bookingId, body()), service.addGuests(users[2].id, e.id, b[0].bookingId, body())]);
+      assert.equal(await db.signup.count({ where: { eventId: e.id, status: 'CONFIRMED' } }), 3);
+      assert.equal(await db.signup.count({ where: { eventId: e.id, status: 'WAITLISTED' } }), 1);
+      assert.equal(await db.paymentObligation.count({ where: { signup: { eventId: e.id } } }), 3);
+      await assert.rejects(service.addGuests(users[1].id, e.id, a[0].bookingId, body()), /guest allowance/);
+      const next = await event(4); const solo = await join(4, next.id);
+      await db.waiverAcceptance.deleteMany({ where: { userId: users[4].id } });
+      await assert.rejects(service.addGuests(users[4].id, next.id, solo[0].bookingId, body()), /waiver/);
+      await waivers.accept(users[4].id, { version: waiverVersion, agree: true });
+    });
     await t.test('private named presets save atomically with events, retain player modes and exclude dates', async () => {
       const owner = await createAcceptedUser({ data: { firebaseUid: randomUUID(), email: `${randomUUID()}@example.invalid`, displayName: 'Preset owner', role: 'ORGANIZER' } });
       const other = await createAcceptedUser({ data: { firebaseUid: randomUUID(), email: `${randomUUID()}@example.invalid`, displayName: 'Preset admin', role: 'ADMINISTRATOR' } });
@@ -588,9 +692,9 @@ test('signup transactions against isolated PostgreSQL schema', { timeout: 120000
       const promoted = await db.signup.findMany({ where: { bookingId: b[0].bookingId }, include: { payment: true } });
       assert.ok(promoted.every(s => s.status === 'CONFIRMED' && s.payment?.amountCents === 1000));
       assert.equal((await db.signup.findUniqueOrThrow({ where: { id: c[0].id } })).status, 'CONFIRMED');
-      assert.equal(await db.notification.count({ where: { dedupeKey: `promotion:${b[0].bookingId}` } }), 1);
+      assert.equal(await db.notification.count({ where: { kind: 'WAITLIST_PROMOTED', payload: { path: ['bookingId'], equals: b[0].bookingId } } }), 1);
       await service.cancel(users[1].id, e.id, a[0].bookingId);
-      assert.equal(await db.notification.count({ where: { dedupeKey: `promotion:${b[0].bookingId}` } }), 1);
+      assert.equal(await db.notification.count({ where: { kind: 'WAITLIST_PROMOTED', payload: { path: ['bookingId'], equals: b[0].bookingId } } }), 1);
       assert.equal(await db.paymentObligation.count({ where: { signup: { bookingId: a[0].bookingId }, status: 'VOID' } }), 2);
     });
     await t.test('concurrent cancellations promote only available seats', async () => {

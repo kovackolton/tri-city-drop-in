@@ -49,6 +49,8 @@ test('payment reviews require an explicit boolean and cannot inject the other re
 });
 
 test('signup input accepts named guests, rejects ownership injection and invalid prices/names', () => {
+  assert.equal(signupInput({ guests: ['Guest'], expectedPriceCents: 0, guestPaymentAcknowledged: true, partyMode: 'INDIVIDUAL' }).partyMode, 'INDIVIDUAL');
+  for (const partyMode of [null, true, 'SPLIT', 1]) assert.throws(() => signupInput({ guests: [], expectedPriceCents: 0, partyMode }));
   assert.deepEqual(signupInput({ guests: [' Guest '], expectedPriceCents: 0, guestPaymentAcknowledged: true }), { guests: ['Guest'], price: 0 });
   for (const value of [
     { guests: [''], expectedPriceCents: 100 },

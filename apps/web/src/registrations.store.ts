@@ -7,13 +7,14 @@ import { EventGuidance, Location } from './models';
 import { PaymentReview } from './app/payment-review/payment-review.component';
 
 export interface Seat {
+  partyMode?: 'TOGETHER' | 'INDIVIDUAL';
   queuedAt?: string; cancelledAt?: string | null; cancellationSource?: 'PLAYER' | 'ORGANIZER' | 'EVENT' | null; playerCancellationCount?: number; legacyCancellationCount?: number; bookingCount?: number; id: string; eventId: string; bookingId: string; guestNumber: number; guestName: string | null;
   subResponsibilityAcknowledgedAt?: string | null; subName?: string | null; subWillPay?: boolean;
   teamNumber?: number | null; status: 'CONFIRMED' | 'WAITLISTED' | 'CANCELLED'; quotedPriceCents: number; lateCancellation: boolean;
   payment: PaymentReview | null;
   attendance: string; guestPaymentAcknowledgedAt?: string | null; guestPaymentTermsVersion?: string | null;
   strikes: { id: string; reason: string; createdAt: string; revokedAt: string | null; expiresAt: string | null }[];
-  event: EventGuidance & { title: string; description?: string | null; capacity?: number; startsAt: string; endsAt: string; status: string; cancellationCutoffHours: number; location: Location; organizer: { displayName: string; avatarUrl?: string | null; avatarColor?: string } };
+  event: EventGuidance & { title: string; description?: string | null; capacity?: number; maxGuestsPerUser?: number; priceCents?: number; startsAt: string; endsAt: string; status: string; cancellationCutoffHours: number; location: Location; organizer: { displayName: string; avatarUrl?: string | null; avatarColor?: string } };
 }
 export const RegistrationsStore = signalStore(
   { providedIn: 'root' },
@@ -47,7 +48,9 @@ export const RegistrationsStore = signalStore(
     return {
       load,
       reset() { revision++; focusedEventId = undefined; patchState(store, { seats: [], loading: false, busy: false, error: '', notice: '' }); },
-      join(eventId: string, guests: string[], expectedPriceCents: number, guestPaymentAcknowledged = false, costAcknowledged = false, privateInviteToken?: string) { return mutate(`/api/events/${eventId}/signups`, { guests, expectedPriceCents, guestPaymentAcknowledged, costAcknowledged, ...(privateInviteToken ? { privateInviteToken } : {}) }, 'Booking saved. Check your confirmed or waitlisted status below.'); },
+      join(eventId: string, guests: string[], expectedPriceCents: number, guestPaymentAcknowledged = false, costAcknowledged = false, privateInviteToken?: string, partyMode?: 'TOGETHER' | 'INDIVIDUAL') { return mutate(`/api/events/${eventId}/signups`, { guests, expectedPriceCents, guestPaymentAcknowledged, costAcknowledged, ...(privateInviteToken ? { privateInviteToken } : {}), ...(partyMode ? { partyMode } : {}) }, 'Booking saved. Check each player’s confirmed or waitlisted status below.'); },
+      addGuests(eventId: string, bookingId: string, body: unknown) { return mutate(`/api/events/${eventId}/signups/${bookingId}/guests`, body, 'Guest request saved. Check each player’s confirmed or waitlisted status.'); },
+      cancelGuest(signupId: string, lateCancellationAcknowledged: boolean) { return mutate(`/api/signups/${signupId}/cancel-guest`, { lateCancellationAcknowledged }, 'Guest cancellation saved. Your own place is kept. Review any retained sub/payment responsibility.'); },
       cancel(eventId: string, bookingId: string, lateCancellationAcknowledged = false) { return mutate(`/api/events/${eventId}/signups/${bookingId}/cancel`, { lateCancellationAcknowledged }, 'Cancellation saved. Review My games for any reserved sub seats and retained payment responsibility.'); }
     };
   })

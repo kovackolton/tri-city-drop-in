@@ -9,7 +9,7 @@ export interface EmailNotification { id: string; kind: string; payload: unknown;
 export interface RenderedEmail { subject: string; text: string; html: string; }
 const subjects: Record<string, string> = {
   EVENT_REMINDER: 'Your upcoming game', EVENT_CHANGED: 'Event details changed',
-  EVENT_CANCELLED: 'Event cancelled', WAITLIST_PROMOTED: 'Your party now has confirmed places',
+  EVENT_CANCELLED: 'Event cancelled', WAITLIST_PROMOTED: 'Seats in your booking are now confirmed',
   BOOKING_REMOVED: 'Your booking was removed', EVENT_RETURNED_TO_DRAFT: 'Event returned to draft',
   EVENT_PUBLISHED: 'Event published', EVENT_INVITATION: 'You are invited to this game',
   ORGANIZER_BOOKED_PLAYER: 'An organizer booked a place for you', PAYMENT_REVIEW_REMINDER: 'Please report your payment',
