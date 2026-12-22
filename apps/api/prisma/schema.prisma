@@ -57,6 +57,7 @@ model User {
   email       String   @unique
   displayName String
   nickname    String?
+  recurringGamesBannerDismissedVersion String?
   emailNotificationsEnabled Boolean @default(true)
   emailDigestEnabled Boolean @default(true)
   emailUrgentEnabled Boolean @default(true)

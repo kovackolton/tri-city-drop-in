@@ -5,6 +5,8 @@ import { NgForm } from '@angular/forms';
 import { ActionErrorDirective, FormFeedbackDirective } from '../src/app/form-feedback/form-feedback.directive';
 import { AppSettingsComponent } from '../src/app/app-settings/app-settings.component';
 import { CancelBookingComponent } from '../src/app/cancel-booking/cancel-booking.component';
+import { RecurringGamesBannerComponent } from '../src/app/recurring-games-banner/recurring-games-banner.component';
+import { recurringGamesContent, recurringGamesVersion } from '../src/app/recurring-games-banner/recurring-games-content';
 import { GuestManagementComponent } from '../src/app/guest-management/guest-management.component';
 import { SubstituteSeatComponent } from '../src/app/substitute-seat/substitute-seat.component';
 import { WaitlistContactsComponent } from '../src/app/substitute-seat/waitlist-contacts.component';
@@ -368,6 +370,41 @@ test('the map component never bypasses Angular security for an unapproved URL an
   component.embedUrl = ''; component.ngOnChanges(); assert.equal(component.safeUrl, null);
 });
 
+
+test('recurring banner content edits reopen previous dismissals and preferences survive component reloads', async () => {
+  const version = await recurringGamesVersion();
+  assert.equal(version, await recurringGamesVersion());
+  assert.notEqual(version, await recurringGamesVersion({ ...recurringGamesContent, note: 'Changed schedule guidance' }));
+  let dismissedVersion: string | null = null;
+  let account = 'first';
+  const accounts = new Map<string, string | null>();
+  const component = Object.assign(Object.create(RecurringGamesBannerComponent.prototype), {
+    auth: { profile: () => ({ id: account }) }, http: { get: () => of({ dismissedVersion: accounts.get(account) ?? dismissedVersion }), patch: (_: string, body: { version: string; collapsed: boolean }) => { accounts.set(account, body.collapsed ? body.version : null); return of({}); } },
+    expanded: signal(true), loading: signal(false), saving: signal(false), error: signal(''), version: signal(''), revision: 0
+  }) as RecurringGamesBannerComponent;
+  await component.load(); assert.equal(component.expanded(), true);
+  await component.toggle(); assert.equal(component.expanded(), false);
+  await component.load(); assert.equal(component.expanded(), false);
+  await component.toggle(); await component.load(); assert.equal(component.expanded(), true);
+  dismissedVersion = 'previous-content-version'; accounts.clear();
+  await component.load(); assert.equal(component.expanded(), true);
+  await component.toggle(); account = 'second'; await component.load(); assert.equal(component.expanded(), true);
+  component.ngOnDestroy();
+});
+
+test('recurring banner preserves visibility after a failed save and ignores responses after account switches', async () => {
+  let account = 'first'; const response = new Subject<any>();
+  const component = Object.assign(Object.create(RecurringGamesBannerComponent.prototype), {
+    auth: { profile: () => ({ id: account }) }, http: { get: () => of({ dismissedVersion: null }), patch: () => response },
+    expanded: signal(true), loading: signal(false), saving: signal(false), error: signal(''), version: signal(''), revision: 0
+  }) as RecurringGamesBannerComponent;
+  await component.load(); const pending = component.toggle(); response.error(new Error('Offline')); await pending;
+  assert.equal(component.expanded(), true); assert.match(component.error(), /Could not save/);
+  const delayed = new Subject<any>(); (component as any).http.patch = () => delayed;
+  const oldSave = component.toggle(); account = 'second'; await component.load(); delayed.next({}); delayed.complete(); await oldSave;
+  assert.equal(component.expanded(), true); assert.equal(component.error(), '');
+  component.ngOnDestroy();
+});
 
 test('guest manager requires surrender consent, protects the host and reuses request IDs on retries', async () => {
   const calls: any[] = [];

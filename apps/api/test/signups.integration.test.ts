@@ -175,6 +175,19 @@ test('signup transactions against isolated PostgreSQL schema', { timeout: 120000
       await assert.rejects(service.addGuests(users[4].id, next.id, solo[0].bookingId, body()), /waiver/);
       await waivers.accept(users[4].id, { version: waiverVersion, agree: true });
     });
+    await t.test('recurring-games banner preference persists per account without editing profile or onboarding', async () => {
+      const controller = new ProfilesController(db);
+      const user = await db.user.create({ data: { firebaseUid: randomUUID(), email: `${randomUUID()}@example.invalid`, displayName: 'Banner test' } });
+      const request = { user } as AuthRequest;
+      assert.equal(controller.recurringGamesBanner(request).dismissedVersion, null);
+      assert.deepEqual(await controller.updateRecurringGamesBanner(request, { version: 'v1-test-content', collapsed: true }), { dismissedVersion: 'v1-test-content' });
+      const reloaded = await db.user.findUniqueOrThrow({ where: { id: user.id } });
+      assert.equal(controller.recurringGamesBanner({ user: reloaded } as AuthRequest).dismissedVersion, 'v1-test-content');
+      assert.equal(reloaded.profileCompletedAt, null); assert.equal(reloaded.accountNameSetAt, null);
+      assert.equal(controller.recurringGamesBanner({ user: await db.user.findUniqueOrThrow({ where: { id: users[1].id } }) } as AuthRequest).dismissedVersion, null);
+      for (const body of [{ version: 'v1', collapsed: 'true' }, { version: '', collapsed: true }, { version: 'x'.repeat(81), collapsed: true }, { version: 'v1', collapsed: true, userId: users[1].id }]) await assert.rejects(controller.updateRecurringGamesBanner(request, body));
+      assert.deepEqual(await controller.updateRecurringGamesBanner(request, { version: 'v1-test-content', collapsed: false }), { dismissedVersion: null });
+    });
     await t.test('private named presets save atomically with events, retain player modes and exclude dates', async () => {
       const owner = await createAcceptedUser({ data: { firebaseUid: randomUUID(), email: `${randomUUID()}@example.invalid`, displayName: 'Preset owner', role: 'ORGANIZER' } });
       const other = await createAcceptedUser({ data: { firebaseUid: randomUUID(), email: `${randomUUID()}@example.invalid`, displayName: 'Preset admin', role: 'ADMINISTRATOR' } });
