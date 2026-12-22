@@ -1,3 +1,4 @@
+import { skillRatings, skillRatingLabel } from '../../skill-ratings';
 import { ActionErrorDirective } from '../form-feedback/form-feedback.directive';
 import { Component, EventEmitter, Input, OnChanges, OnDestroy, Output, SimpleChanges, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -9,6 +10,8 @@ export interface PlayerChoice { id: string; displayName: string; accountName: st
 interface BulkPreview { previewId: string; minimumSkill: number; count: number; draft: boolean; }
 @Component({ selector: 'app-player-picker', imports: [ActionErrorDirective, FormsModule, AvatarComponent], templateUrl: './player-picker.component.html', styleUrl: './player-picker.component.scss' })
 export class PlayerPickerComponent implements OnChanges, OnDestroy {
+  readonly ratingLabel = skillRatingLabel;
+  readonly skillRatings = skillRatings;
   @Input() players: PlayerChoice[] = [];
   @Input() eventId = '';
   @Input() priceCents = 0;

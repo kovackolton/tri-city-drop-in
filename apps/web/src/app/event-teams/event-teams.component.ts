@@ -1,3 +1,4 @@
+import { skillRatingLabel } from '../../skill-ratings';
 import { ActionErrorDirective, FormFeedbackDirective } from '../form-feedback/form-feedback.directive';
 import { IconComponent } from '../icon/icon.component';
 import { Component, EventEmitter, Input, OnChanges, Output, inject, signal } from '@angular/core';
@@ -11,6 +12,7 @@ interface TeamPlayer { isSubstitute?: boolean; preferredPositions?: string[]; id
 interface TeamData { teamCount: number; teamBalancingEnabled: boolean; editable: boolean; players: TeamPlayer[]; }
 @Component({ selector: 'app-event-teams', imports: [ActionErrorDirective, FormFeedbackDirective, IconComponent, FormsModule, AvatarComponent, DialogComponent], templateUrl: './event-teams.component.html' })
 export class EventTeamsComponent implements OnChanges {
+  readonly ratingLabel = skillRatingLabel;
   @Input({ required: true }) eventId!: string;
   @Output() changed = new EventEmitter<void>();
   private readonly http = inject(HttpClient);

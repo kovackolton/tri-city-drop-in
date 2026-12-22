@@ -1,3 +1,4 @@
+import { skillRatings, skillRatingLabel } from '../../skill-ratings';
 import { ActionErrorDirective, FormFeedbackDirective } from '../form-feedback/form-feedback.directive';
 import { IconComponent } from '../icon/icon.component';
 import { Component, EventEmitter, Input, OnInit, Output, effect, inject, signal } from '@angular/core';
@@ -12,6 +13,8 @@ import { avatarColors } from '../../avatar';
 interface OrganizerRequest { id: string; status: 'PENDING' | 'GRANTED' | 'CLEARED'; }
 @Component({ selector: 'app-profile', imports: [ActionErrorDirective, FormFeedbackDirective, IconComponent, FormsModule, AvatarComponent, StrikePanelComponent, WaiverPanelComponent], templateUrl: './profile.component.html' })
 export class ProfileComponent implements OnInit {
+  readonly ratingLabel = skillRatingLabel;
+  readonly skillRatings = skillRatings;
   @Input() sectionRequest: { section: 'strikes' | 'waiver'; id: number } | null = null;
   readonly auth = inject(AuthService);
   private readonly http = inject(HttpClient);
