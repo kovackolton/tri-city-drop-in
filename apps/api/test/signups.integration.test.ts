@@ -1,3 +1,4 @@
+import { EventPublicationService } from '../src/event-publication';
 import { EventPresetsController, EventPresetsService, saveEventPreset } from '../src/event-presets';
 import { defaultNotificationRules } from '../src/notification-catalog';
 import { AppSettingsController, AppSettingsService } from '../src/app-settings';
@@ -187,6 +188,66 @@ test('signup transactions against isolated PostgreSQL schema', { timeout: 120000
       assert.equal(controller.recurringGamesBanner({ user: await db.user.findUniqueOrThrow({ where: { id: users[1].id } }) } as AuthRequest).dismissedVersion, null);
       for (const body of [{ version: 'v1', collapsed: 'true' }, { version: '', collapsed: true }, { version: 'x'.repeat(81), collapsed: true }, { version: 'v1', collapsed: true, userId: users[1].id }]) await assert.rejects(controller.updateRecurringGamesBanner(request, body));
       assert.deepEqual(await controller.updateRecurringGamesBanner(request, { version: 'v1-test-content', collapsed: false }), { dismissedVersion: null });
+    });
+    await t.test('scheduled draft creation, edits and later player additions remain silent until one concurrent publication', async () => {
+      const events = new EventsController(db, service), publisher = new EventPublicationService(db, service);
+      const e = await events.create({ user: users[0] } as AuthRequest, { title: 'Scheduled draft', locationId: location.id, startsAt: new Date(Date.now() + 86400000).toISOString(), endsAt: new Date(Date.now() + 90000000).toISOString(), publishAt: new Date(Date.now() + 3600000).toISOString(), capacity: 6, maxGuestsPerUser: 0, priceCents: 1000, status: 'DRAFT', initialPlayers: [{ userId: users[1].id, mode: 'BOOK' }, { userId: users[2].id, mode: 'INVITE' }] });
+      assert.equal(e.status, 'DRAFT'); assert.ok(e.publishAt);
+      await invitations.addPlayers(users[0].id, e.id, { players: [{ userId: users[3].id, mode: 'BOOK' }, { userId: users[4].id, mode: 'INVITE' }], expectedPriceCents: 1000 });
+      await administration.edit(users[0].id, e.id, { title: 'Scheduled updated' });
+      assert.equal(await db.notification.count({ where: { payload: { path: ['eventId'], equals: e.id } } }), 0);
+      await db.event.update({ where: { id: e.id }, data: { publishAt: new Date(Date.now() - 1000) } });
+      const outcomes = await Promise.all([publisher.publishDue(), publisher.publishDue()]);
+      assert.equal(outcomes.reduce((sum, outcome) => sum + outcome.published, 0), 1);
+      assert.equal(outcomes.reduce((sum, outcome) => sum + outcome.failed, 0), 0);
+      const published = await db.event.findUniqueOrThrow({ where: { id: e.id } });
+      assert.equal(published.status, 'PUBLISHED'); assert.equal(published.publishAt, null);
+      assert.equal(await db.auditLog.count({ where: { eventId: e.id, action: 'EVENT_PUBLISHED' } }), 1);
+      assert.equal(await db.notification.count({ where: { kind: 'ORGANIZER_BOOKED_PLAYER', payload: { path: ['eventId'], equals: e.id } } }), 2);
+      assert.equal(await db.notification.count({ where: { kind: 'EVENT_INVITATION', payload: { path: ['eventId'], equals: e.id } } }), 2);
+      assert.equal((await publisher.publishDue()).published, 0);
+    });
+    await t.test('scheduled publication can be edited, cancelled or overridden manually with ownership checks', async () => {
+      const events = new EventsController(db, service), publisher = new EventPublicationService(db, service);
+      const e = await event(4); await db.event.update({ where: { id: e.id }, data: { status: 'DRAFT' } });
+      const nextTime = new Date(Date.now() + 1800000).toISOString();
+      await assert.rejects(administration.edit(users[1].id, e.id, { publishAt: nextTime }), /not found/);
+      await administration.edit(users[0].id, e.id, { publishAt: nextTime });
+      assert.equal((await db.event.findUniqueOrThrow({ where: { id: e.id } })).publishScheduledById, users[0].id);
+      await administration.edit(users[0].id, e.id, { publishAt: null });
+      assert.equal((await db.event.findUniqueOrThrow({ where: { id: e.id } })).publishAt, null);
+      await administration.edit(users[0].id, e.id, { publishAt: nextTime });
+      await events.publish({ user: users[0] } as AuthRequest, e.id);
+      assert.equal((await db.event.findUniqueOrThrow({ where: { id: e.id } })).publishAt, null);
+      await assert.rejects(administration.edit(users[0].id, e.id, { status: 'DRAFT', expectedStatus: 'DRAFT', publishAt: nextTime }), /publication status changed/);
+      await administration.edit(users[0].id, e.id, { status: 'DRAFT' });
+      assert.equal((await publisher.publishDue(new Date(Date.now() + 3600000))).published, 0);
+      assert.equal((await db.event.findUniqueOrThrow({ where: { id: e.id } })).status, 'DRAFT');
+      await administration.edit(users[0].id, e.id, { publishAt: nextTime });
+      await management.transition(users[0].id, e.id, 'cancel');
+      assert.equal((await db.event.findUniqueOrThrow({ where: { id: e.id } })).publishAt, null);
+    });
+    await t.test('publication failures roll back notifications and retry; stale events and lost permissions are skipped', async () => {
+      const e = await event(4); await db.event.update({ where: { id: e.id }, data: { status: 'DRAFT', publishAt: new Date(Date.now() - 1000), publishScheduledById: users[0].id } });
+      const failing = new EventPublicationService(db, { promote: async () => { throw new Error('Simulated promotion failure'); } } as unknown as SignupsService);
+      assert.equal((await failing.publishDue()).failed, 1);
+      assert.equal((await db.event.findUniqueOrThrow({ where: { id: e.id } })).status, 'DRAFT');
+      assert.equal(await db.auditLog.count({ where: { eventId: e.id, action: 'EVENT_PUBLISHED' } }), 0);
+      const publisher = new EventPublicationService(db, service); assert.equal((await publisher.publishDue()).published, 1);
+      const stale = await event(4); await db.event.update({ where: { id: stale.id }, data: { status: 'DRAFT', publishAt: new Date(Date.now() - 1000), startsAt: new Date(Date.now() - 1000) } });
+      const lost = await event(4); await db.event.update({ where: { id: lost.id }, data: { status: 'DRAFT', publishAt: new Date(Date.now() - 1000), publishScheduledById: users[1].id } });
+      const outcome = await publisher.publishDue(); assert.equal(outcome.published, 0); assert.equal(outcome.skipped, 2);
+      assert.equal((await db.event.findUniqueOrThrow({ where: { id: lost.id } })).publishAt, null);
+      assert.equal((await db.event.findUniqueOrThrow({ where: { id: stale.id } })).status, 'DRAFT');
+    });
+    await t.test('the existing worker publishes with email disabled and even before invalid email configuration fails', async () => {
+      const e = await event(4); await db.event.update({ where: { id: e.id }, data: { status: 'DRAFT', publishAt: new Date(Date.now() - 1000) } });
+      const workerPath = resolve('.test-build/src/email-worker.js');
+      const output = execFileSync(process.execPath, [workerPath], { env: { ...process.env, DATABASE_URL: url.toString(), EMAIL_ENABLED: 'false' }, encoding: 'utf8', timeout: 30000 });
+      assert.match(output, /"published":1/); assert.equal((await db.event.findUniqueOrThrow({ where: { id: e.id } })).status, 'PUBLISHED');
+      const second = await event(4); await db.event.update({ where: { id: second.id }, data: { status: 'DRAFT', publishAt: new Date(Date.now() - 1000) } });
+      assert.throws(() => execFileSync(process.execPath, [workerPath], { env: { ...process.env, DATABASE_URL: url.toString(), EMAIL_ENABLED: 'true', EMAIL_DELIVERY_MODE: 'invalid' }, stdio: 'pipe', timeout: 30000 }));
+      assert.equal((await db.event.findUniqueOrThrow({ where: { id: second.id } })).status, 'PUBLISHED');
     });
     await t.test('private named presets save atomically with events, retain player modes and exclude dates', async () => {
       const owner = await createAcceptedUser({ data: { firebaseUid: randomUUID(), email: `${randomUUID()}@example.invalid`, displayName: 'Preset owner', role: 'ORGANIZER' } });
@@ -1612,7 +1673,7 @@ test('signup transactions against isolated PostgreSQL schema', { timeout: 120000
       assert.equal(await db.signup.count({ where: { eventId: e.id, status: 'WAITLISTED' } }), 1);
       await events.publish({ user: users[0] } as AuthRequest, e.id);
       const remaining = await db.signup.findFirstOrThrow({ where: { eventId: e.id, status: 'CONFIRMED' } }); assert.notEqual(remaining.userId, confirmed.userId);
-      assert.equal(await db.notification.count({ where: { kind: 'ORGANIZER_BOOKED_PLAYER', payload: { path: ['eventId'], equals: e.id } } }), 2);
+      assert.equal(await db.notification.count({ where: { kind: 'ORGANIZER_BOOKED_PLAYER', payload: { path: ['eventId'], equals: e.id } } }), 1);
       const before = await db.event.count();
       await assert.rejects(events.create({ user: users[0] } as AuthRequest, { ...base, initialPlayerIds: [randomUUID()] }), /no longer exists/);
       assert.equal(await db.event.count(), before);

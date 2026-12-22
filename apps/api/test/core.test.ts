@@ -1,3 +1,4 @@
+import { publicationTime } from '../src/event-publication';
 import { presetNameInput, presetSettings } from '../src/event-presets';
 import { lateCancellationApplies, cancellationInput, substituteInput } from '../src/late-cancellation';
 import { calendarGameDates } from '../src/event-filters';
@@ -120,15 +121,23 @@ test('profile updates cannot escalate role', async () => {
 });
 test('publishing is scoped to owned future drafts and writes an audit entry', async () => {
   let query: any, audited = false;
-  const tx = { signup: { count: async () => 0, findMany: async () => [] }, eventInvitation: { findMany: async () => [] }, event: { findUniqueOrThrow: async () => ({ id: 'event', status: 'PUBLISHED' }), updateMany: async (input: unknown) => { query = input; return { count: 1 }; } }, auditLog: { create: async () => { audited = true; return { id: 'audit' }; } } };
+  const tx = { $queryRaw: async () => [], signup: { count: async () => 0, findMany: async () => [] }, eventInvitation: { findMany: async () => [] }, event: { findFirst: async (input: unknown) => { query = input; return { id: 'event', status: 'DRAFT' }; }, update: async () => ({ id: 'event', status: 'PUBLISHED', capacity: 10 }) }, auditLog: { findMany: async () => [], create: async () => { audited = true; return { id: 'audit' }; } } };
   const controller = new EventsController({ $transaction: async (work: (tx: unknown) => unknown) => work(tx) } as unknown as Database);
   await controller.publish({ user: organizer } as AuthRequest, valid().locationId);
   assert.deepEqual(query.where.OR, [{ organizerId: organizer.id }, { coOrganizerIds: { has: organizer.id } }]);
   assert.equal(query.where.status, 'DRAFT');
   assert.equal(audited, true);
 });
+
+test('scheduled publication accepts only future draft times before kickoff', () => {
+  const now = new Date('2030-01-01T00:00:00Z'), start = new Date('2030-01-03T00:00:00Z');
+  assert.equal(publicationTime('2030-01-02T00:00:00Z', start, 'DRAFT', now)?.toISOString(), '2030-01-02T00:00:00.000Z');
+  assert.equal(publicationTime(null, start, 'DRAFT', now), null);
+  for (const value of ['2030-01-02T00:00', 'bad', '2030-01-01T00:00:00Z', '2030-01-03T00:00:00Z']) assert.throws(() => publicationTime(value, start, 'DRAFT', now));
+  assert.throws(() => publicationTime('2030-01-02T00:00:00Z', start, 'PUBLISHED', now));
+});
 test('publishing cannot affect another organizer event or a published event', async () => {
-  const tx = { event: { updateMany: async () => ({ count: 0 }) }, auditLog: { create: async () => { throw new Error('must not audit'); } } };
+  const tx = { $queryRaw: async () => [], event: { findFirst: async () => null }, auditLog: { create: async () => { throw new Error('must not audit'); } } };
   const controller = new EventsController({ $transaction: async (work: (tx: unknown) => unknown) => work(tx) } as unknown as Database);
   await assert.rejects(controller.publish({ user: organizer } as AuthRequest, valid().locationId), /Only your future draft/);
 });

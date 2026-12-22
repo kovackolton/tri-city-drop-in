@@ -102,6 +102,8 @@ model Location {
 }
 
 model Event {
+  publishAt DateTime? @db.Timestamptz(3)
+  publishScheduledById String? @db.Uuid
   isPrivate Boolean @default(false)
   privateInviteToken String? @unique
   id          String @id @default(uuid()) @db.Uuid
@@ -145,6 +147,7 @@ model Event {
   invitations EventInvitation[]
   auditLogs   AuditLog[]
   @@index([status, startsAt])
+  @@index([status, publishAt])
   @@index([organizerId, startsAt])
   @@index([coOrganizerIds], type: Gin)
 }

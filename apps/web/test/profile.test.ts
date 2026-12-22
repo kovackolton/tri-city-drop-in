@@ -5,6 +5,7 @@ import { NgForm } from '@angular/forms';
 import { ActionErrorDirective, FormFeedbackDirective } from '../src/app/form-feedback/form-feedback.directive';
 import { AppSettingsComponent } from '../src/app/app-settings/app-settings.component';
 import { CancelBookingComponent } from '../src/app/cancel-booking/cancel-booking.component';
+import { venueLocalInstant, venueLocalTime } from '../src/publication-time';
 import { RecurringGamesBannerComponent } from '../src/app/recurring-games-banner/recurring-games-banner.component';
 import { recurringGamesContent, recurringGamesVersion } from '../src/app/recurring-games-banner/recurring-games-content';
 import { GuestManagementComponent } from '../src/app/guest-management/guest-management.component';
@@ -1214,6 +1215,29 @@ test('notification rule table filters, selects and bulk-edits hidden rows then s
     component.bulkTier = 'IN_APP'; component.applyBulkTier(); assert.equal(component.rules.STRIKE_CLEARED, 'IN_APP'); assert.equal(component.changedRules(), 1);
     await component.saveRules(); assert.equal(request.revision, 2); assert.equal(request.rules.EVENT_CANCELLED, 'URGENT'); assert.equal(request.rules.STRIKE_CLEARED, 'IN_APP'); assert.equal(component.rulesRevision, 3);
     role = 'ORGANIZER'; request = null; await component.saveRules(); assert.equal(request, null);
+  } finally { injector.destroy(); }
+});
+
+test('go live time uses venue timezone and rejects daylight-saving gaps and invalid calendar dates', () => {
+  assert.equal(venueLocalInstant('2030-01-02T19:00', 'America/New_York'), '2030-01-03T00:00:00.000Z');
+  assert.equal(venueLocalInstant('2030-07-02T19:00', 'America/New_York'), '2030-07-02T23:00:00.000Z');
+  assert.equal(venueLocalTime('2030-01-03T00:00:00.000Z', 'America/New_York'), '2030-01-02T19:00');
+  assert.equal(venueLocalInstant('2030-03-10T02:30', 'America/New_York'), null);
+  assert.equal(venueLocalInstant('2030-11-03T01:30', 'America/New_York'), '2030-11-03T05:30:00.000Z');
+  assert.equal(venueLocalInstant('2030-02-30T19:00', 'America/New_York'), null);
+});
+
+test('scheduled creation submits a dated draft and reusing a preset clears the publication schedule', async () => {
+  const calls: any[] = [];
+  const injector = Injector.create({ providers: [{ provide: AuthService, useValue: { profile: () => ({ id: 'owner', role: 'ORGANIZER' }) } }, { provide: HttpClient, useValue: { get: () => of([]), post: (_: string, body: unknown) => { calls.push(body); return of({ id: 'scheduled' }); } } }] });
+  try {
+    const component = runInInjectionContext(injector, () => new OrganizerComponent());
+    component.event.title = 'Scheduled'; component.event.locationId = 'venue'; component.locations.set([{ id: 'venue', name: 'Venue', address: 'Test', timezone: 'America/New_York' }]);
+    component.event.startsAt = new Date(Date.now() + 3 * 86400000).toISOString(); component.event.endsAt = new Date(Date.now() + 3 * 86400000 + 3600000).toISOString();
+    await component.createEvent(); await component.confirmCreation('SCHEDULED'); assert.equal(calls.length, 0); assert.match(component.error(), /go live time/);
+    const next = new Date(Date.now() + 86400000).toISOString(); component.publishAtLocal = venueLocalTime(next, 'America/New_York');
+    await component.confirmCreation('SCHEDULED'); assert.equal(calls.length, 1); assert.equal(calls[0].status, 'DRAFT'); assert.equal(calls[0].publishAt, venueLocalInstant(venueLocalTime(next, 'America/New_York'), 'America/New_York'));
+    assert.equal(component.publishAtLocal, ''); assert.equal(component.schedulePublication, false);
   } finally { injector.destroy(); }
 });
 

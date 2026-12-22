@@ -1,3 +1,4 @@
+import { EventPublicationService, publicationTime } from './event-publication';
 import { presetNameInput, saveEventPreset } from './event-presets';
 import { Prisma } from '@prisma/client';
 import { skillEligibilityInput, visibleEvents, eligibleUsers } from './event-eligibility';
@@ -15,7 +16,7 @@ import { AuthRequest, FirebaseGuard, OptionalFirebaseGuard, OrganizerGuard } fro
 import { instant, integer, object, text, uuid } from './validation';
 import { randomBytes } from 'node:crypto';
 export function eventInput(value: unknown) {
-  const b = object(value, ['title', 'description', 'locationId', 'startsAt', 'endsAt', 'capacity', 'priceCents', 'maxGuestsPerUser', 'cancellationCutoffHours', 'status', 'bibsProvided', 'bibCount', 'shirtColors', 'shirtColorCount', 'minPlayers', 'teamCount', 'teamBalancingEnabled', 'organizerContactEmail', 'organizerContactPhone', 'organizerVenmoUrl', 'organizerCashAppUrl', 'organizerPaypalUrl', 'organizerZelleContact', 'contactCallAllowed', 'contactTextAllowed', 'initialPlayerIds', 'initialPlayerMode', 'initialPlayers', 'isPrivate', 'coOrganizerIds', 'minimumSkillLevel', 'maximumSkillLevel', 'createPresetName']);
+  const b = object(value, ['title', 'description', 'locationId', 'startsAt', 'endsAt', 'capacity', 'priceCents', 'maxGuestsPerUser', 'cancellationCutoffHours', 'status', 'bibsProvided', 'bibCount', 'shirtColors', 'shirtColorCount', 'minPlayers', 'teamCount', 'teamBalancingEnabled', 'organizerContactEmail', 'organizerContactPhone', 'organizerVenmoUrl', 'organizerCashAppUrl', 'organizerPaypalUrl', 'organizerZelleContact', 'contactCallAllowed', 'contactTextAllowed', 'initialPlayerIds', 'initialPlayerMode', 'initialPlayers', 'isPrivate', 'coOrganizerIds', 'minimumSkillLevel', 'maximumSkillLevel', 'createPresetName', 'publishAt']);
   presetNameInput(b.createPresetName);
   if (b.isPrivate !== undefined && typeof b.isPrivate !== 'boolean') throw new BadRequestException('Private game must be a boolean.');
   const startsAt = instant(b.startsAt, 'Start time'), endsAt = instant(b.endsAt, 'End time');
@@ -24,6 +25,7 @@ export function eventInput(value: unknown) {
   const capacity = integer(b.capacity, 'Capacity', 1, 1000), maxGuestsPerUser = integer(b.maxGuestsPerUser ?? 1, 'Guest allowance', 0, 20);
   if (maxGuestsPerUser >= capacity) throw new BadRequestException('Guest allowance must be smaller than capacity.');
   return {
+    publishAt: publicationTime(b.publishAt, startsAt, b.status as string),
     ...skillEligibilityInput(b),
     coOrganizerIds: coOrganizerInput(b.coOrganizerIds),
     ...eventGuidanceInput(b, capacity), ...eventOptionsInput(b),
@@ -125,8 +127,8 @@ export class EventsController {
       await validateOrganizers(tx, data.coOrganizerIds, req.user.id);
       if (await tx.user.count({ where: { id: { in: initial.ids }, AND: [eligibleUsers(data)] } }) !== initial.ids.length) throw new BadRequestException('A selected player is not eligible for this event.');
       if (presetName) await saveEventPreset(tx, req.user.id, presetName, data, selections);
-      const event = await tx.event.create({ data: { ...data, privateInviteToken: data.isPrivate ? randomBytes(32).toString('hex') : null, organizerId: req.user.id } });
-      await tx.auditLog.create({ data: { actorId: req.user.id, eventId: event.id, action: 'EVENT_CREATED', details: { isPrivate: data.isPrivate, coOrganizerIds: data.coOrganizerIds, initialPlayers: selections.map(player => ({ ...player })), initialPlayerMode: initial.mode, initialPlayerIds: initial.ids, teamCount: data.teamCount, teamBalancingEnabled: data.teamBalancingEnabled, status: data.status, priceCents: data.priceCents, bibsProvided: data.bibsProvided, bibCount: data.bibCount, shirtColors: data.shirtColors, shirtColorCount: data.shirtColorCount, minPlayers: data.minPlayers } } });
+      const event = await tx.event.create({ data: { ...data, publishScheduledById: data.publishAt ? req.user.id : null, privateInviteToken: data.isPrivate ? randomBytes(32).toString('hex') : null, organizerId: req.user.id } });
+      await tx.auditLog.create({ data: { actorId: req.user.id, eventId: event.id, action: 'EVENT_CREATED', details: { isPrivate: data.isPrivate, coOrganizerIds: data.coOrganizerIds, initialPlayers: selections.map(player => ({ ...player })), initialPlayerMode: initial.mode, initialPlayerIds: initial.ids, teamCount: data.teamCount, teamBalancingEnabled: data.teamBalancingEnabled, status: data.status, publishAt: data.publishAt?.toISOString() ?? null, priceCents: data.priceCents, bibsProvided: data.bibsProvided, bibCount: data.bibCount, shirtColors: data.shirtColors, shirtColorCount: data.shirtColorCount, minPlayers: data.minPlayers } } });
       await notifyOrganizerChanges(tx, event);
       for (const userId of [...bookedIds].sort()) await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId}::uuid FOR UPDATE`;
       const inviteIds = selections.filter(player => player.mode === 'INVITE').map(player => player.userId);
@@ -134,7 +136,7 @@ export class EventsController {
       for (const userId of bookedIds) {
         const seats = await this.signups.bookParty(tx, event, userId, [], event.priceCents, undefined, event.privateInviteToken ?? undefined);
         await tx.auditLog.create({ data: { actorId: req.user.id, eventId: event.id, action: 'ORGANIZER_BOOKED_PLAYER', details: { userId, bookingId: seats[0].bookingId, priceCents: event.priceCents, status: seats[0].status, playerConfirmation: false } } });
-        await tx.notification.create({ data: { userId, kind: 'ORGANIZER_BOOKED_PLAYER', dedupeKey: `added:${seats[0].bookingId}`, payload: { eventId: event.id, title: event.title, draft: event.status === 'DRAFT' } } });
+        if (event.status === 'PUBLISHED') await tx.notification.create({ data: { userId, kind: 'ORGANIZER_BOOKED_PLAYER', dedupeKey: `added:${seats[0].bookingId}`, payload: { eventId: event.id, title: event.title, draft: false } } });
       }
       const { privateInviteToken: _invite, ...result } = event; return result;
     }, { maxWait: 10000, timeout: 15000 }); } catch (error) {
@@ -145,16 +147,6 @@ export class EventsController {
   @Post('events/:id/publish') @UseGuards(FirebaseGuard, OrganizerGuard)
   async publish(@Req() req: AuthRequest, @Param('id') id: string) {
     uuid(id);
-    return this.db.$transaction(async tx => {
-      const result = await tx.event.updateMany({ where: { id, deletedAt: null, ...(req.user.role === 'ADMINISTRATOR' ? {} : managedEvents(req.user.id)), status: 'DRAFT', startsAt: { gt: new Date() } }, data: { status: 'PUBLISHED' } });
-      if (result.count !== 1) throw new BadRequestException('Only your future draft events can be published.');
-      const audit = await tx.auditLog.create({ data: { actorId: req.user.id, eventId: id, action: 'EVENT_PUBLISHED', details: {} } });
-      const event = await tx.event.findUniqueOrThrow({ where: { id } });
-      await this.signups.promote(tx, event);
-      await notifyInvitations(tx, event);
-      const hosts = await tx.signup.findMany({ where: { eventId: id, guestNumber: 0, status: { in: ['CONFIRMED', 'WAITLISTED'] } }, select: { userId: true } });
-      for (const host of hosts) await tx.notification.create({ data: { userId: host.userId, kind: 'EVENT_PUBLISHED', dedupeKey: `published:${audit.id}:${host.userId}`, payload: { eventId: id, title: event.title } } });
-      return { id, status: 'PUBLISHED' };
-    });
+    return new EventPublicationService(this.db, this.signups).publish(req.user.id, id, req.user.role === 'ADMINISTRATOR');
   }
 }

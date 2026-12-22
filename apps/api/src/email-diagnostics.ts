@@ -10,8 +10,8 @@ export function emailDiagnostic(stage: string, error: unknown) {
     P1002: 'Database connection timed out. Check SQL availability and networking.',
     P1010: 'Database access denied. Check runtime database grants.',
     P1012: 'Database configuration is invalid. Check the DATABASE_URL secret mapping and format.',
-    P2021: 'A database table is missing. Confirm the notification email migration succeeded before this job image was deployed.',
-    P2022: 'A database column is missing. Confirm the notification email migration succeeded before this job image was deployed.'
+    P2021: 'A database table is missing. Confirm all database migrations succeeded before this job image was deployed.',
+    P2022: 'A database column is missing. Confirm all database migrations succeeded before this job image was deployed.'
   };
   const rawCode = typeof value?.code === 'string' ? value.code : value?.errorCode;
   const code = typeof rawCode === 'string' && Object.hasOwn(hints, rawCode) ? rawCode : undefined;

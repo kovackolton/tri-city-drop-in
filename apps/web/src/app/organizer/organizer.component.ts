@@ -1,3 +1,4 @@
+import { venueLocalInstant, venueLocalTime } from '../../publication-time';
 import { ActionErrorDirective, FormFeedbackDirective } from '../form-feedback/form-feedback.directive';
 import { AppSettingsComponent } from '../app-settings/app-settings.component';
 import { CalendarGameDatesDirective } from '../calendar-picker/calendar-game-dates.directive';
@@ -108,6 +109,9 @@ export class OrganizerComponent implements OnInit, OnChanges {
   }
   skillRestricted = false; skillDirection: 'above' | 'below' = 'above'; skillThreshold = 3;
   readonly choosingStatus = signal(false);
+  schedulePublication = false; publishAtLocal = '';
+  publicationTimezone() { return this.locations().find(location => location.id === this.event.locationId)?.timezone ?? this.original?.location.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone; }
+  async cancelPublication(game: ManagedEvent) { await this.act(async () => { await firstValueFrom(this.http.patch('/api/organizer/events/' + game.id, { publishAt: null, expectedStatus: 'DRAFT' })); if (this.editingId() === game.id) { this.schedulePublication = false; this.publishAtLocal = ''; } }, 'Scheduled publication cancelled. The event remains a draft.'); }
   readonly cancelling = signal('');
   readonly editingId = signal(''); readonly deleting = signal('');
   private original: ManagedEvent | null = null;
@@ -235,11 +239,11 @@ export class OrganizerComponent implements OnInit, OnChanges {
     finally { this.busy.set(false); }
   }
   closeStatusDialog() { if (!this.busy()) this.choosingStatus.set(false); }
-  async confirmCreation(status: 'DRAFT' | 'PUBLISHED') {
+  async confirmCreation(status: 'DRAFT' | 'PUBLISHED' | 'SCHEDULED') {
     if (!this.choosingStatus() || this.editingId()) return;
     await this.createEvent(status);
   }
-  async createEvent(chosenStatus?: 'DRAFT' | 'PUBLISHED') {
+  async createEvent(chosenStatus?: 'DRAFT' | 'PUBLISHED' | 'SCHEDULED') {
     if (this.busy()) return;
     if (this.skillRestricted && (!Number.isInteger(this.skillThreshold) || this.skillThreshold < 1 || this.skillThreshold > 5)) { this.error.set('Choose a skill level from 1 to 5.'); return; }
     const price = this.event.price.trim();
@@ -252,14 +256,17 @@ export class OrganizerComponent implements OnInit, OnChanges {
     if (!this.editingId() && (startsAt.getTime() <= Date.now() || endsAt <= startsAt)) { this.error.set('Choose a future start and an end after the start.'); return; }
     if (!this.editingId() && !chosenStatus) { this.error.set(''); if (!this.presetName) this.presetName = this.event.title; this.choosingStatus.set(true); return; }
     if (!this.editingId() && this.saveAsPreset && (!this.presetName.trim() || this.presetName.trim().length > 80)) { this.error.set('Give your preset a name of 1 to 80 characters.'); return; }
+    const scheduled = chosenStatus === 'SCHEDULED' || !!this.editingId() && this.event.status === 'DRAFT' && this.schedulePublication;
+    const publishAt = scheduled ? venueLocalInstant(this.publishAtLocal, this.publicationTimezone()) : null;
+    if (scheduled && (!publishAt || Date.parse(publishAt) <= Date.now() || Date.parse(publishAt) >= startsAt.getTime())) { this.error.set('Choose a valid go live time in the venue timezone, in the future and before kickoff. Times skipped by daylight saving are unavailable.'); return; }
     await this.act(async () => {
       const { price: _, status, isPrivate, ...event } = this.event;
-      const payload = { ...event, minimumSkillLevel: this.skillRestricted && this.skillDirection === 'above' ? this.skillThreshold : null, maximumSkillLevel: this.skillRestricted && this.skillDirection === 'below' ? this.skillThreshold : null, bibCount: event.bibsProvided ? event.bibCount : null, shirtColors: event.shirtColors.slice(0, event.shirtColorCount ?? 0), startsAt: this.original && this.event.startsAt === this.localTime(this.original.startsAt) ? this.original.startsAt : startsAt.toISOString(), endsAt: this.original && this.event.endsAt === this.localTime(this.original.endsAt) ? this.original.endsAt : endsAt.toISOString(), priceCents };
-      await firstValueFrom(this.editingId() ? this.http.patch('/api/organizer/events/' + this.editingId(), { ...payload, ...(status === 'DRAFT' ? { status } : {}) }) : this.http.post('/api/events', { ...payload, isPrivate, status: chosenStatus, ...(this.saveAsPreset ? { createPresetName: this.presetName.trim() } : {}), initialPlayers: this.selectedPlayers().map(player => ({ userId: player.id, mode: player.mode })) }));
+      const payload = { ...event, ...(this.editingId() && this.original ? { expectedStatus: this.original.status } : {}), publishAt, minimumSkillLevel: this.skillRestricted && this.skillDirection === 'above' ? this.skillThreshold : null, maximumSkillLevel: this.skillRestricted && this.skillDirection === 'below' ? this.skillThreshold : null, bibCount: event.bibsProvided ? event.bibCount : null, shirtColors: event.shirtColors.slice(0, event.shirtColorCount ?? 0), startsAt: this.original && this.event.startsAt === this.localTime(this.original.startsAt) ? this.original.startsAt : startsAt.toISOString(), endsAt: this.original && this.event.endsAt === this.localTime(this.original.endsAt) ? this.original.endsAt : endsAt.toISOString(), priceCents };
+      await firstValueFrom(this.editingId() ? this.http.patch('/api/organizer/events/' + this.editingId(), { ...payload, ...(status === 'DRAFT' ? { status } : {}) }) : this.http.post('/api/events', { ...payload, isPrivate, status: chosenStatus === 'SCHEDULED' ? 'DRAFT' : chosenStatus, ...(this.saveAsPreset ? { createPresetName: this.presetName.trim() } : {}), initialPlayers: this.selectedPlayers().map(player => ({ userId: player.id, mode: player.mode })) }));
       this.cancelEdit();
     }, this.saveAsPreset && !this.editingId() ? 'Event and private preset saved.' : 'Event saved.');
   }
-  cancelEdit() { this.saveAsPreset = false; this.presetName = ''; this.presetWarnings.set([]); this.skillRestricted = false; this.skillDirection = 'above'; this.skillThreshold = 3; this.resetOrganizerSearch(); this.fieldErrors.set({}); this.choosingStatus.set(false); this.showEventForm.set(false); this.selectedPlayers.set([]); this.editingId.set(''); this.original = null; this.event = { coOrganizerIds: [] as string[], isPrivate: false, title: '', locationId: '', startsAt: '', endsAt: '', capacity: 20, price: '0', maxGuestsPerUser: 1, cancellationCutoffHours: 12, description: '', status: 'DRAFT', bibsProvided: false, bibCount: null as number | null, shirtColors: ['dark', 'light'], shirtColorCount: 2 as number | null, minPlayers: null as number | null, teamCount: 2, teamBalancingEnabled: false, organizerContactEmail: '', organizerContactPhone: '', organizerVenmoUrl: '', organizerCashAppUrl: '', organizerPaypalUrl: '', organizerZelleContact: '', contactCallAllowed: false, contactTextAllowed: false }; }
+  cancelEdit() { this.schedulePublication = false; this.publishAtLocal = ''; this.saveAsPreset = false; this.presetName = ''; this.presetWarnings.set([]); this.skillRestricted = false; this.skillDirection = 'above'; this.skillThreshold = 3; this.resetOrganizerSearch(); this.fieldErrors.set({}); this.choosingStatus.set(false); this.showEventForm.set(false); this.selectedPlayers.set([]); this.editingId.set(''); this.original = null; this.event = { coOrganizerIds: [] as string[], isPrivate: false, title: '', locationId: '', startsAt: '', endsAt: '', capacity: 20, price: '0', maxGuestsPerUser: 1, cancellationCutoffHours: 12, description: '', status: 'DRAFT', bibsProvided: false, bibCount: null as number | null, shirtColors: ['dark', 'light'], shirtColorCount: 2 as number | null, minPlayers: null as number | null, teamCount: 2, teamBalancingEnabled: false, organizerContactEmail: '', organizerContactPhone: '', organizerVenmoUrl: '', organizerCashAppUrl: '', organizerPaypalUrl: '', organizerZelleContact: '', contactCallAllowed: false, contactTextAllowed: false }; }
   localTime(value: string) { const d = new Date(value); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); }
   canEdit(game: ManagedEvent) { const profile = this.auth.profile(); return !game.deletedAt && !!profile && (profile.role === 'ADMINISTRATOR' || profile.role === 'ORGANIZER' && (game.organizerId === profile.id || !!game.coOrganizerIds?.includes(profile.id))) && ['DRAFT', 'PUBLISHED'].includes(game.status); }
   canReturnToDraft(game: ManagedEvent) { return this.canEdit(game) && game.status === 'PUBLISHED' && Date.parse(game.startsAt) > Date.now(); }
@@ -273,6 +280,7 @@ export class OrganizerComponent implements OnInit, OnChanges {
     this.fieldErrors.set({});
     this.showEventForm.set(true); this.view.set('events');
     this.selectedPlayers.set([]); this.original = game; this.editingId.set(game.id);
+    this.schedulePublication = !!game.publishAt; this.publishAtLocal = game.publishAt ? venueLocalTime(game.publishAt, game.location.timezone) : '';
     this.event = { coOrganizerIds: [...(game.coOrganizerIds ?? [])], isPrivate: game.isPrivate ?? false, title: game.title, description: game.description ?? '', locationId: game.location.id, startsAt: this.localTime(game.startsAt), endsAt: this.localTime(game.endsAt), capacity: game.capacity, price: (game.priceCents / 100).toFixed(2), maxGuestsPerUser: game.maxGuestsPerUser, cancellationCutoffHours: game.cancellationCutoffHours, status: game.status, bibsProvided: game.bibsProvided ?? false, bibCount: game.bibCount ?? null, shirtColors: Array.from({ length: game.shirtColorCount ?? 2 }, (_, i) => game.shirtColors?.[i] ?? ['dark', 'light'][i] ?? ''), shirtColorCount: game.shirtColorCount ?? 2, minPlayers: game.minPlayers ?? null, teamCount: game.teamCount ?? 2, teamBalancingEnabled: game.teamBalancingEnabled ?? false, organizerContactEmail: game.organizerContactEmail ?? '', organizerContactPhone: game.organizerContactPhone ?? '', organizerVenmoUrl: game.organizerVenmoUrl ?? '', organizerCashAppUrl: game.organizerCashAppUrl ?? '', organizerPaypalUrl: game.organizerPaypalUrl ?? '', organizerZelleContact: game.organizerZelleContact ?? '', contactCallAllowed: game.contactCallAllowed ?? false, contactTextAllowed: game.contactTextAllowed ?? false };
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }

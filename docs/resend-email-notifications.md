@@ -6,6 +6,8 @@ This guide adds email delivery for the same notifications shown in the app. Send
 
 A separate Cloud Run **Job** uses the app's container image and refreshes existing in-app notification rules every five minutes, even when nobody is online. The public app remains unchanged as a deployment resource. The job sends two types of individually addressed email:
 
+The same job now publishes due scheduled drafts **before** checking email configuration. `EMAIL_ENABLED=false` disables email processing only; it does not disable scheduled publication. Email preview mode also performs real scheduled publication in the configured database. To stop all background activity, pause the Cloud Scheduler trigger and wait for running executions to finish. See [scheduled event publication](#scheduled-event-publication) for the deployment checklist.
+
 - **Evening summaries:** at most one digest per user per UTC day, only when they have an important unread notification. The list can also include their other relevant unread notifications. Routine updates alone do not trigger a digest. Defaults: send during 23:00-24:00 UTC, at most 80 digests, while keeping five of the remaining daily slots for late urgent alerts.
 - **Urgent game alerts:** waitlist promotions, event cancellations, and time/location changes for a game starting within 24 hours. These run throughout the day and can arrive in addition to a digest. They take priority over digests, subject to the same shared provider quota. Several pending urgent notifications for one user can share an email.
 
@@ -61,7 +63,7 @@ The environment values below are **bootstrap defaults** for those seven fields. 
 | `EMAIL_WORKER_ENABLED` | GitHub repository **Settings > Secrets and variables > Actions > Variables** | Leave absent or set `false` for the first code deployment. Set `true` only after creating/testing the Cloud Run Job. This is a variable, not a GitHub secret. |
 | `RESEND_API_KEY` | GCP **Secret Manager**, secret named `resend-api-key`; mapped onto the email job as `RESEND_API_KEY` | Your restricted Resend Sending key. Do not add it to GitHub or the public app service. |
 | `DATABASE_URL` | Existing GCP **Secret Manager** runtime database secret, normally `db_url-app`; mapped onto the email job as `DATABASE_URL` | Reuse the production runtime database connection. Do not paste the URL into GitHub or a YAML configuration file. |
-| `EMAIL_ENABLED` | Cloud Run **email job** environment | `true` when ready to execute previews; `false` disables the worker entirely. A job does not run simply because this is true. |
+| `EMAIL_ENABLED` | Cloud Run **email job** environment | `true` when ready to execute email previews; `false` disables email processing only. Scheduled event publication still runs. A job does not run simply because this is true. |
 | `EMAIL_DELIVERY_MODE` | Cloud Run **email job** environment | Start with `preview`; change to `resend` only at launch. |
 | `EMAIL_FROM` | Cloud Run **email job** environment | `no_reply@contact.tricitiesdropin.com` |
 | `EMAIL_NOTIFICATIONS_START_AT` | Cloud Run **email job** environment | Explicit UTC activation timestamp ending in `Z`; explained below. |
@@ -352,3 +354,20 @@ New worker images log a safe JSON diagnostic with `stage`, an allowlisted error 
 - `preview-rendering` with `EACCES`/`EPERM`: use the writable `/tmp/tricity-email-previews` directory. Do not use the root-owned `/app` directory.
 
 A successful preview logs `mode: "preview"`, `sent: 0`, and counts for generated/previewed notifications. No Resend API call occurs in preview mode, so Resend DNS/API key troubleshooting is not the first step for a preview failure.
+
+
+## Scheduled event publication
+
+Scheduled publishing reuses `tricity-email-notifications`, its existing database connection and its five-minute Cloud Scheduler trigger. No additional scheduler, queue, running service or provider integration is required. Each execution makes one indexed check for due drafts, processing at most 100. With no events due, only the check is added to the existing execution. Publication notifications follow the existing email consent, tier and quota rules; the check itself sends no email.
+
+Deploy and verify:
+
+1. Push the changes through the existing pipeline. The migration adds `Event.publishAt`, the scheduling actor and an index before updating the app.
+2. Keep the GitHub Actions variable `EMAIL_WORKER_ENABLED=true` for the configured worker, so the pipeline also updates **the job image**. This compatibility variable controls job deployment even if email delivery is disabled. An app-service-only deployment does not update the job.
+3. Keep the existing job command `node`, argument `apps/api/dist/email-worker.js`, database secret, Cloud SQL attachment and service accounts. Keep the existing five-minute schedule. No extra environment variables, scheduler changes or Resend changes are needed for publication.
+4. In Create an event, choose **Schedule publication**, enter a future go live time before kickoff in the displayed venue timezone, and press **Create & schedule**. You can also edit a draft to set/change its schedule. Event dates, publication time and status are not saved in presets.
+5. Confirm the draft card shows its scheduled time. On the next successful worker execution after that time, verify it becomes published and its invitation/booking notifications arrive. Worker logs include a `publication` object with published/skipped/failed counts. Manual publication clears the schedule; Cancel publication schedule leaves a draft.
+
+Publication is approximate: the five-minute interval, startup time and execution delays mean it is not an exact-second guarantee. If a run is missed, a later run catches up while kickoff is still in the future. Started events and schedules whose author lost event-management permissions are left as drafts and the schedule is cleared with a reason in Event history. Transaction failures leave the schedule intact for retry. Row locking prevents overlapping runs or a simultaneous manual publication from sending duplicate publication notifications.
+
+Draft creation, draft edits, invitations, immediate bookings and draft booking removal/cancellation do not send player notifications before publication. Provisional immediately booked seats can still appear in My games. Publishing sends pending invitation and active booking notices; cancelled draft bookings are not notified. Existing public games returned to draft still notify their booked players of that change, and do not automatically republish without a new schedule.

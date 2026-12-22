@@ -120,7 +120,7 @@ export class SignupsService {
       await tx.paymentObligation.updateMany({ where: { signupId: { in: seats.map(s => s.id) } }, data: { status: 'VOID' } });
       if (organizerReason !== undefined) {
         await tx.auditLog.create({ data: { actorId: userId, eventId, action: 'ORGANIZER_REMOVED_PARTY', details: { bookingId, reason: organizerReason } } });
-        await tx.notification.create({ data: { userId: seats[0].userId, kind: 'BOOKING_REMOVED', dedupeKey: `removed:${bookingId}`, payload: { eventId, bookingId } } });
+        if (event.status === 'PUBLISHED') await tx.notification.create({ data: { userId: seats[0].userId, kind: 'BOOKING_REMOVED', dedupeKey: `removed:${bookingId}`, payload: { eventId, bookingId } } });
       }
       else {
         await tx.auditLog.create({ data: { actorId: userId, eventId, action: 'PLAYER_CANCELLED_PARTY', createdAt: now, details: { bookingId, seatCount: seats.filter(seat => seat.status !== 'CANCELLED').length, previousStatus: seats.find(seat => seat.guestNumber === 0)?.status ?? seats[0].status, cancelledAt: now.toISOString(), lateCancellation } } });
